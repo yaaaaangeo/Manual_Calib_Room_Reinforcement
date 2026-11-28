@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>캘리브레이션 룸 보강 실습</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="./lab.css">
+<style>
+.hero { padding: 10px 4px 2px; }
+.hero h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: .01em; }
+.hero p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; max-width: 900px; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 4px; }
+.flow span { font-size: 12.5px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
+.flow span.x { color: var(--muted); border-style: dashed; }
+.flow i { color: var(--sky); font-style: normal; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+a.cardlink { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; text-decoration: none; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; transition: border-color .15s; border-top: 3px solid var(--c); }
+a.cardlink:hover, a.cardlink:focus-visible { border-color: var(--sky); outline: none; }
+.cardlink svg { width: 150px; height: 112px; background: #0a1017; border-radius: 8px; border: 1px solid var(--line); }
+.cardlink .no { font: 600 11px var(--f-mono); color: var(--c); letter-spacing: .08em; }
+.cardlink h2 { margin: 2px 0 2px; font-size: 18px; }
+.cardlink .ko { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+.cardlink ul { margin: 0; padding-left: 16px; font-size: 12.5px; line-height: 1.65; color: #c9d6e6; }
+.cardlink .go { margin-top: 8px; font-size: 12.5px; color: var(--sky); font-weight: 600; }
+.foot { font-size: 12px; color: var(--muted); line-height: 1.6; }
+@media (max-width: 980px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { a.cardlink { grid-template-columns: minmax(0, 1fr); } .cardlink svg { width: 100%; height: 120px; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hrow">
+    <div class="brand">캘리브레이션 룸 보강 실습<small>가상 환경 시뮬레이터 · fantaG_01 calibration.json (2026-11-24) 기반</small></div>
+    <nav class="links" aria-label="실습 목록">
+      <a href="./index.html" aria-current="page">룸 보강 실습 홈</a><a href="./ego.html">Ego-Vehicle</a><a href="./lidar-lidar.html">LiDAR-LiDAR</a><a href="./cam-cam.html">Camera-Camera</a><a href="./miscal.html">Miscalibration 감지</a>
+    </nav>
+  </header>
+  <section class="hero">
+    <h1>룸 보강으로 추가되는 4가지 캘리브레이션</h1>
+    <p>지금의 카메라-LiDAR 캘리브레이션 룸에 바퀴 타깃·룸 LiDAR·구멍 보드를 더하면, 차량 기준 좌표계부터 센서 사이 관계, 그리고 운행 중 틀어짐 감지까지 한 흐름으로 묶을 수 있습니다. 각 카드는 실제 알고리즘을 합성 데이터로 돌려 보는 가상 실험입니다.</p>
+    <div class="flow" aria-label="전체 흐름">
+      <span>① Ego-Vehicle<br><small style="color:var(--muted)">차량 좌표계</small></span><i>→</i>
+      <span>② LiDAR-LiDAR<br><small style="color:var(--muted)">base_link 정합</small></span><i>→</i>
+      <span class="x">카메라-LiDAR<br><small>(기존 룸 절차)</small></span><i>→</i>
+      <span>③ Camera-Camera<br><small style="color:var(--muted)">LiDAR 경유 연쇄</small></span><i>→</i>
+      <span>④ Miscalibration<br><small style="color:var(--muted)">운행 중 감지</small></span>
+    </div>
+  </section>
+  <div class="grid">
+    <a class="cardlink" href="./ego.html" style="--c:var(--warn)">
+      <svg viewBox="0 0 150 112" aria-hidden="true">
+        <rect x="40" y="38" width="70" height="36" rx="4" fill="#3a4b60" opacity=".7"/>
+        <g fill="#e8b84a"><circle cx="52" cy="36" r="5"/><circle cx="98" cy="36" r="5"/><circle cx="52" cy="76" r="5"/><circle cx="98" cy="76" r="5"/></g>
+        <circle cx="132" cy="14" r="5" fill="#1e9bd7"/><circle cx="18" cy="98" r="5" fill="#1e9bd7"/>
+        <g stroke="#1e9bd7" stroke-dasharray="3 3" opacity=".7"><line x1="132" y1="14" x2="98" y2="36"/><line x1="132" y1="14" x2="52" y2="36"/><line x1="18" y1="98" x2="52" y2="76"/><line x1="18" y1="98" x2="98" y2="76"/></g>
+        <line x1="52" y1="56" x2="92" y2="56" stroke="#e5604f" stroke-width="2.5"/><line x1="52" y1="56" x2="52" y2="30" stroke="#5fd39a" stroke-width="2.5"/>
+      </svg>
+      <div><div class="no">01 · EGO-VEHICLE</div><h2>Ego-Vehicle Calibration</h2><div class="ko">바퀴 센터캡 재귀반사 원판 + 대각선 룸 LiDAR 2대</div>
+        <ul><li>ROI ±0.5 m → 강도 &gt; τ → RANSAC·최소제곱 원 피팅</li><li>바닥 RANSAC 평면 = z, 뒤축 중점 = 원점, 앞축 방향 = x</li><li>노이즈·프레임 수·바닥 기울기별 오차, 반복 측정 표준편차, 축거 검사</li></ul>
+        <div class="go">가상 실험 열기 →</div></div>
+    </a>
+    <a class="cardlink" href="./lidar-lidar.html" style="--c:var(--sky)">
+      <svg viewBox="0 0 150 112" aria-hidden="true">
+        <rect x="10" y="10" width="130" height="92" fill="none" stroke="#1e9bd7" stroke-width="2"/>
+        <rect x="15" y="15" width="128" height="90" fill="none" stroke="#e8b84a" stroke-width="2" transform="rotate(2.5 75 56)"/>
+        <rect x="50" y="48" width="50" height="16" fill="#3a4b60" opacity=".8"/>
+        <g stroke="#e6edf5" stroke-width="3"><line x1="118" y1="30" x2="118" y2="46"/><line x1="24" y1="66" x2="24" y2="82"/></g>
+      </svg>
+      <div><div class="no">02 · LIDAR-LIDAR</div><h2>LiDAR-LiDAR Calibration</h2><div class="ko">fantaG_01 OT128 ×2 · QT128 ×3 실제 배치</div>
+        <ul><li>구멍 보드 중심 → Kabsch 초기 정렬</li><li>벽·바닥 point-to-plane ICP 정밀화 (실제 반복 계산)</li><li>두 겹 벽 전/후 비교, 겹침 잔차 판정, 거리별 어긋남 d·tanθ</li></ul>
+        <div class="go">가상 실험 열기 →</div></div>
+    </a>
+    <a class="cardlink" href="./cam-cam.html" style="--c:var(--mint)">
+      <svg viewBox="0 0 150 112" aria-hidden="true">
+        <path d="M95 56 L140 30 A52 52 0 0 1 140 82 Z" fill="rgba(30,155,215,.25)" stroke="#1e9bd7"/>
+        <path d="M95 60 L138 40 A48 48 0 0 1 132 96 Z" fill="rgba(232,184,74,.2)" stroke="#e8b84a"/>
+        <rect x="20" y="46" width="76" height="20" fill="#3a4b60" opacity=".8"/>
+        <g fill="#8a9bb0"><rect x="88" y="42" width="5" height="5"/><rect x="88" y="66" width="5" height="5"/><rect x="18" y="54" width="5" height="5"/></g>
+        <path d="M60 30 Q 80 10 100 30" fill="none" stroke="#7fe0c4" stroke-dasharray="3 3"/><text x="46" y="24" fill="#7fe0c4" font-size="9">ci→base→cj</text>
+      </svg>
+      <div><div class="no">03 · CAMERA-CAMERA</div><h2>Camera-Camera Calibration</h2><div class="ko">카메라-LiDAR 결과를 이어 붙이는 연쇄 방식</div>
+        <ul><li>T(ci→cj) = T(ci→base)·T(base→cj), calibration.json 값 사용</li><li>카메라별 오차(px) → 연쇄 오차 px · ° · 10 m 앞 cm</li><li>공통 보드로 검출 코너 vs 연쇄 투영 비교, 시야 안 겹치는 쌍 표시</li></ul>
+        <div class="go">가상 실험 열기 →</div></div>
+    </a>
+    <a class="cardlink" href="./miscal.html" style="--c:var(--bad)">
+      <svg viewBox="0 0 150 112" aria-hidden="true">
+        <line x1="10" y1="50" x2="140" y2="50" stroke="#e5604f" stroke-dasharray="5 4"/>
+        <polyline points="10,90 30,86 45,88 60,84 75,80 85,60 95,40 105,36 115,34 125,38 140,35" fill="none" stroke="#e6edf5" stroke-width="2"/>
+        <rect x="95" y="14" width="45" height="84" fill="rgba(229,96,79,.22)"/>
+      </svg>
+      <div><div class="no">04 · MISCALIBRATION</div><h2>Miscalibration Detection</h2><div class="ko">룸에서 만든 기준 기록과 매 주행 비교</div>
+        <ul><li>카메라 엣지 정렬 · 두 LiDAR 겹침 · 지면 피치 세 지표</li><li>충격 · 점진적 처짐 · 온도 이벤트를 넣어 보기</li><li>N회 연속 임계 초과 시에만 재캘리브레이션 경보</li></ul>
+        <div class="go">미리보기 열기 →</div></div>
+    </a>
+  </div>
+  <p class="foot">모든 실험은 브라우저 안에서 합성 점군·합성 영상으로 계산합니다(서버 없음). 차량 치수·룸 크기·노이즈 크기 등 가정값은 각 페이지 오른쪽 아래에 적어 두었습니다. 외부 파라미터와 카메라 내부 파라미터·품질 지표는 fantaG_01 calibration.json(2026-11-24) 값입니다.</p>
+</div>
+</body>
+</html>

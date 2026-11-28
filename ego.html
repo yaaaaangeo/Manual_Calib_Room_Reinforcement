@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ego-Vehicle Calibration 가상 실험</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="./lab.css">
+<style>
+.stack { display: grid; gap: 10px; min-width: 0; align-content: start; }
+#top { aspect-ratio: 1.1; } #t-p .v, #t-r .v { font-size: 15.5px; } #side, #zoom { aspect-ratio: 2.45; }
+.card h2 select { width: auto; padding: 2px 4px; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hrow">
+    <div class="brand">Ego-Vehicle Calibration 가상 실험<small>바퀴 센터캡 재귀반사 원판 4개 + 대각선 룸 LiDAR 2대 → 바퀴 중심 → 바닥 평면 → 차량 좌표계 T(W→vehicle)</small></div>
+    <nav class="links" aria-label="실습 목록">
+      <a href="./index.html">룸 보강 실습 홈</a><a href="./ego.html" aria-current="page">Ego-Vehicle</a><a href="./lidar-lidar.html">LiDAR-LiDAR</a><a href="./cam-cam.html">Camera-Camera</a><a href="./miscal.html">Miscalibration 감지</a>
+    </nav>
+  </header>
+  <main>
+    <div class="left">
+      <div class="row2">
+        <section class="card"><h2>(a) 위에서 본 룸 (W 좌표 x–y) <span>LiDAR A = 앞-왼쪽 · LiDAR B = 뒤-오른쪽 · 격자 1 m</span></h2><canvas id="top" class="view" aria-label="룸 위에서 본 점군과 차량 좌표계"></canvas></section>
+        <div class="stack">
+          <section class="card"><h2>(b) 왼쪽 옆에서 본 모습 (W x–z) <span>LiDAR A 점 · 바닥 평면 · 바퀴 중심</span></h2><canvas id="side" class="view" aria-label="왼쪽 옆에서 본 점군"></canvas></section>
+          <section class="card"><h2>(c) 원 피팅 확대 (타깃 평면 안, 1프레임) <span><select id="wheel" aria-label="바퀴 선택"><option>FL</option><option>FR</option><option selected>RL</option><option>RR</option></select></span></h2><canvas id="zoom" class="view" aria-label="원 피팅 확대"></canvas></section>
+        </div>
+      </div>
+      <div class="status" id="status"></div>
+      <div class="tiles">
+        <div class="tile" style="--c:var(--warn)" id="t-p"><div class="k">원점 위치 오차 x · y · z</div><div class="v">–</div><div class="s">추정 − 실제, 차량 좌표 (mm)</div></div>
+        <div class="tile" style="--c:var(--sky)" id="t-r"><div class="k">자세 오차 yaw · pitch · roll</div><div class="v">–</div><div class="s">추정 − 실제 (°)</div></div>
+        <div class="tile" style="--c:var(--mint)" id="t-w"><div class="k">축거 검사 (공칭 대비)</div><div class="v">–</div><div class="s"></div></div>
+        <div class="tile" id="t-f"><div class="k">바닥 기울기 (추정 / 실제)</div><div class="v">–</div><div class="s"></div></div>
+      </div>
+      <section class="card"><h2>반복 측정 <span>같은 설정, 새 노이즈로 3회 → 표준편차 = 반복성</span></h2><div class="tw"><table class="t" id="rep"><tr><td style="color:var(--muted);font-family:var(--f-ui)">오른쪽 「반복 측정 3회」를 누르세요.</td></tr></table></div></section>
+    </div>
+    <aside>
+      <p class="how"><b>어떻게 보나요</b> — 오른쪽 단계를 하나씩 눌러 보세요. 룸 LiDAR 점 중 <b>바퀴 예상 위치 ±0.5 m(ROI)</b>에서 <b>강도 &gt; τ</b>인 점만 남기고 원을 맞춰 바퀴 중심 4개를 얻습니다. 바닥 평면이 z, 뒤축 중점이 원점, 앞축−뒤축 방향이 x가 됩니다. 아래 타일은 시뮬레이터만 아는 실제 차량 좌표계와의 차이입니다.</p>
+      <div class="lbl">단계 (클릭)</div>
+      <ol class="steps" id="steps">
+        <li data-s="0"><b>① 원시 스캔</b> — 대각선 LiDAR 2대가 차량·바닥을 스캔</li>
+        <li data-s="1"><b>② ROI</b> — 바퀴 예상 위치 ±0.5 m 상자만</li>
+        <li data-s="2"><b>③ 강도 &gt; τ</b> — 재귀반사 원판 점만 남김</li>
+        <li data-s="3"><b>④ 원 피팅</b> — RANSAC + 최소제곱 원 → 바퀴 중심 (프레임 평균)</li>
+        <li data-s="4"><b>⑤ 바닥 평면</b> — RANSAC 평면, 법선 = z</li>
+        <li data-s="5"><b>⑥ 차량 좌표계</b> — 원점 = 뒤축 중점(바닥 투영), x = 앞축−뒤축, y = z × x</li>
+      </ol>
+      <div class="btns"><button class="b" id="prev">◀ 이전</button><button class="b" id="next">다음 ▶</button><button class="b pri" id="rep3">반복 측정 3회</button><button class="b" id="reseed">새 노이즈</button></div>
+      <div class="lbl">차량 · 주차</div>
+      <label class="sel">차량 (가정)<select id="preset"><option value="car">승용 — 축거 2.90 m</option><option value="bus">대형 — 축거 6.10 m</option></select></label>
+      <label class="sz">주차 yaw 오차<input type="range" id="yaw" min="-6" max="6" step="0.1" value="1.5"><output id="yaw-o"></output></label>
+      <label class="sz">주차 앞뒤 오차<input type="range" id="dx" min="-70" max="70" step="1" value="12"><output id="dx-o"></output></label>
+      <label class="sz">바닥 기울기<input type="range" id="tilt" min="0" max="3" step="0.1" value="0.8"><output id="tilt-o"></output></label>
+      <div class="lbl">센서 · 타깃</div>
+      <label class="sz">거리 노이즈 σ<input type="range" id="sig" min="0" max="40" step="1" value="8"><output id="sig-o"></output></label>
+      <label class="sz">강도 노이즈 σ<input type="range" id="sigI" min="0" max="80" step="1" value="15"><output id="sigI-o"></output></label>
+      <label class="sz">강도 임계 τ<input type="range" id="tau" min="20" max="240" step="5" value="100"><output id="tau-o"></output></label>
+      <label class="sz">프레임 수<input type="range" id="frames" min="1" max="10" step="1" value="5"><output id="frames-o"></output></label>
+      <label class="sz">타깃 지름<input type="range" id="disc" min="10" max="40" step="1" value="25"><output id="disc-o"></output></label>
+      <p class="note">가정: LiDAR 64채널(−25°~+15°), 수평 0.2°, 높이 0.9 m, 최대 14 m. 강도 기준값 바닥 18 · 차체 40 · 타이어 8 · 재귀반사 190(+노이즈). 원판은 타이어 면보다 1 cm 돌출. 두 룸 LiDAR 사이 정합(W)은 이미 되어 있다고 가정. 차량 치수는 예시값입니다.</p>
+    </aside>
+  </main>
+</div>
+<script src="./lab.js"></script>
+<script>
+//<core>
+const PRESETS = {
+  car: { wb: 2.90, track: 1.60, r: 0.33, bx: [-0.95, 3.85], hw: 0.86, bz: [0.18, 1.45], lid: [[5.5, 3.4, 0.9], [-2.6, -3.4, 0.9]] },
+  bus: { wb: 6.10, track: 2.05, r: 0.50, bx: [-2.9, 8.0], hw: 1.10, bz: [0.32, 3.2], lid: [[4.9, 3.8, 0.9], [1.2, -3.8, 0.9]] },
+};
+const WHEELS = ["FL", "FR", "RL", "RR"], WSIDE = { FL: 1, FR: -1, RL: 1, RR: -1 }, WFRONT = { FL: 1, FR: 1, RL: 0, RR: 0 };
+const NCH = 64, EL0 = -25, EL1 = 15, AZS = 0.2, NAZ = Math.round(360 / AZS), RMAX = 14, IBASE = [18, 40, 8, 190];
+const S = { preset: "car", yaw: 1.5, dx: 12, tilt: 0.8, sig: 8, sigI: 15, tau: 100, frames: 5, disc: 25, stage: 5, wheel: "RL", seed: 1 };
+
+let SC = null, SCkey = "";
+function scene() {
+  const key = [S.preset, S.yaw, S.dx, S.tilt, S.disc].join("|"); if (SC && key === SCkey) return SC;
+  const P = PRESETS[S.preset], tf = P.track / 2 + 0.12, ty = tf + 0.01, Rd = S.disc / 200;
+  const Rtilt = rotAxis([Math.cos(30 * D2R), Math.sin(30 * D2R), 0], S.tilt * D2R), nF = mv(Rtilt, [0, 0, 1]);
+  const Rt = mm(Rtilt, rz(S.yaw * D2R)), ot = mv(Rtilt, [S.dx / 100, 0.04, 0]);   // TRUE vehicle frame in W (sits on the floor)
+  const Tt = T(Rt, ot);
+  const wl = w => [WFRONT[w] ? P.wb : 0, WSIDE[w] * ty, P.r];            // target-disc centre, vehicle frame
+  const trueC = {}, nomC = {}; for (const w of WHEELS) { trueC[w] = tapp(Tt, wl(w)); nomC[w] = wl(w); }  // nominal = parking marks (identity pose)
+  const LID = P.lid;
+  const hits = [];   // {li, ch, az, d, t, type}
+  for (let li = 0; li < 2; li++) {
+    const O = LID[li], Ol = mvT(Rt, sub(O, ot)), nO = dot(nF, O);
+    for (let ch = 0; ch < NCH; ch++) {
+      const el = (EL0 + (EL1 - EL0) * ch / (NCH - 1)) * D2R, ce = Math.cos(el), se = Math.sin(el);
+      for (let a = 0; a < NAZ; a++) {
+        const az = a * AZS * D2R, d = [ce * Math.cos(az), ce * Math.sin(az), se];
+        let t = Infinity, type = -1;
+        const den = dot(nF, d); if (den < -1e-6) { const tf0 = -nO / den; if (tf0 > 0) { t = tf0; type = 0; } }
+        const dl = mvT(Rt, d);
+        // body box slab test (vehicle frame)
+        let t0 = 0, t1 = Infinity, ok = true; const mn = [P.bx[0], -P.hw, P.bz[0]], mx = [P.bx[1], P.hw, P.bz[1]];
+        for (let k = 0; k < 3 && ok; k++) {
+          if (Math.abs(dl[k]) < 1e-12) { if (Ol[k] < mn[k] || Ol[k] > mx[k]) ok = false; continue; }
+          let u = (mn[k] - Ol[k]) / dl[k], v = (mx[k] - Ol[k]) / dl[k]; if (u > v) [u, v] = [v, u];
+          t0 = Math.max(t0, u); t1 = Math.min(t1, v); if (t0 > t1) ok = false;
+        }
+        if (ok && t0 > 0 && t0 < t) { t = t0; type = 1; }
+        // wheel faces (tyre disc + retro-reflective target)
+        for (const s of [1, -1]) {
+          if (!(s * Ol[1] > tf && s * dl[1] < 0)) continue;
+          for (const wx of [0, P.wb]) {
+            const tt = (s * ty - Ol[1]) / dl[1], x = Ol[0] + tt * dl[0] - wx, z = Ol[2] + tt * dl[2] - P.r;
+            if (x * x + z * z <= Rd * Rd) { if (tt < t) { t = tt; type = 3; } continue; }
+            const t2 = (s * tf - Ol[1]) / dl[1], x2 = Ol[0] + t2 * dl[0] - wx, z2 = Ol[2] + t2 * dl[2] - P.r;
+            if (x2 * x2 + z2 * z2 <= P.r * P.r && t2 < t) { t = t2; type = 2; }
+          }
+        }
+        if (type >= 0 && t < RMAX) hits.push({ li, ch, az: a, d, t, type });
+      }
+    }
+  }
+  // index subsets: ROI superset per wheel (ROI ±0.5 m around NOMINAL centre, +0.1 m margin for noise), floor sample, display sample
+  const roiIdx = {}; for (const w of WHEELS) roiIdx[w] = [];
+  const floorIdx = [], dispIdx = [];
+  hits.forEach((h, i) => {
+    const p = add(LID[h.li], scl(h.d, h.t));
+    for (const w of WHEELS) { const c = nomC[w]; if (Math.abs(p[0] - c[0]) < 0.6 && Math.abs(p[1] - c[1]) < 0.6 && Math.abs(p[2] - c[2]) < 0.6) roiIdx[w].push(i); }
+    if (i % 29 === 0) floorIdx.push(i);
+    if (h.type !== 0 || i % 4 === 0) dispIdx.push(i);
+  });
+  const nCount = [0, 0]; for (const h of hits) nCount[h.li]++;
+  SC = { P, tf, ty, Rd, Rtilt, nF, Rt, ot, Tt, trueC, nomC, LID, hits, roiIdx, floorIdx, dispIdx, nCount }; SCkey = key;
+  return SC;
+}
+
+function noisy(sc, i, g) {
+  const h = sc.hits[i], sig = S.sig / 1000;
+  return { p: add(sc.LID[h.li], scl(h.d, h.t + sig * g())), I: Math.max(0, Math.min(255, IBASE[h.type] + S.sigI * g())), li: h.li, ch: h.ch, az: h.az, type: h.type, i };
+}
+const inROI = (p, c) => Math.abs(p[0] - c[0]) <= 0.5 && Math.abs(p[1] - c[1]) <= 0.5 && Math.abs(p[2] - c[2]) <= 0.5;
+
+function fitWheel(pts, rnd, Rd) {
+  const sig = S.sig / 1000, hi = pts.filter(q => q.I > S.tau);
+  const out = { hi, ok: false };
+  if (hi.length < 6) { out.why = "고강도 점 부족"; return out; }
+  // 1) RANSAC plane on high-intensity points
+  const thr = Math.max(0.01, 3 * sig); let best = null, bestN = -1;
+  for (let it = 0; it < 120; it++) {
+    const a = hi[rnd() * hi.length | 0].p, b = hi[rnd() * hi.length | 0].p, c = hi[rnd() * hi.length | 0].p;
+    const n0 = cross(sub(b, a), sub(c, a)); if (len(n0) < 1e-6) continue; const n = nrm(n0);
+    let cnt = 0; for (const q of hi) if (Math.abs(dot(n, sub(q.p, a))) < thr) cnt++;
+    if (cnt > bestN) { bestN = cnt; best = { a, n }; }
+  }
+  if (!best) { out.why = "평면 실패"; return out; }
+  const inl = hi.filter(q => Math.abs(dot(best.n, sub(q.p, best.a))) < thr);
+  const pl = planePCA(inl.map(q => q.p));
+  // 2) edge points: per scan ring (LiDAR, channel) first and last high-intensity return
+  const rings = new Map();
+  for (const q of inl) { const k = q.li * 1000 + q.ch, r = rings.get(k); if (!r) rings.set(k, { lo: q, hi: q }); else { if (q.az < r.lo.az) r.lo = q; if (q.az > r.hi.az) r.hi = q; } }
+  const u = nrm(cross([0, 0, 1], pl.n)), v = cross(pl.n, u);
+  const to2 = p => { const d = sub(p, pl.c); return [dot(d, u), dot(d, v)]; };
+  const edges = []; for (const r of rings.values()) { edges.push(to2(r.lo.p)); if (r.hi !== r.lo) edges.push(to2(r.hi.p)); }
+  out.u = u; out.v = v; out.pc = pl.c; out.n = pl.n; out.edges = edges; out.hi2 = inl.map(q => to2(q.p));
+  if (edges.length < 5) { out.why = "가장자리 점 부족"; return out; }
+  // 3) RANSAC circle (radius prior ±35 %), then least-squares (Kasa) on inliers
+  const thc = 0.012 + 2 * sig; let bc = null, bcN = -1;
+  for (let it = 0; it < 200; it++) {
+    const c = circle3(edges[rnd() * edges.length | 0], edges[rnd() * edges.length | 0], edges[rnd() * edges.length | 0]);
+    if (!c || Math.abs(c.r - Rd) > 0.35 * Rd) continue;
+    let cnt = 0; for (const e of edges) if (Math.abs(Math.hypot(e[0] - c.c[0], e[1] - c.c[1]) - c.r) < thc) cnt++;
+    if (cnt > bcN) { bcN = cnt; bc = c; }
+  }
+  if (!bc) { out.why = "원 RANSAC 실패"; return out; }
+  const ein = edges.map(e => Math.abs(Math.hypot(e[0] - bc.c[0], e[1] - bc.c[1]) - bc.r) < thc);
+  const ls = circleFit(edges.filter((e, k) => ein[k])) || bc;
+  out.ein = ein; out.circ = ls; out.ok = true;
+  out.c3 = add(pl.c, add(scl(u, ls.c[0]), scl(v, ls.c[1])));
+  return out;
+}
+
+function fitFloor(pts, rnd) {
+  const thr = 0.02 + 2 * S.sig / 1000; let best = null, bestN = -1;
+  for (let it = 0; it < 150; it++) {
+    const a = pts[rnd() * pts.length | 0], b = pts[rnd() * pts.length | 0], c = pts[rnd() * pts.length | 0];
+    const n0 = cross(sub(b, a), sub(c, a)); if (len(n0) < 1e-6) continue; const n = nrm(n0);
+    let cnt = 0; for (const p of pts) if (Math.abs(dot(n, sub(p, a))) < thr) cnt++;
+    if (cnt > bestN) { bestN = cnt; best = { a, n }; }
+  }
+  const inl = pts.filter(p => Math.abs(dot(best.n, sub(p, best.a))) < thr);
+  const pl = planePCA(inl); if (pl.n[2] < 0) pl.n = scl(pl.n, -1);
+  return { c: pl.c, n: pl.n, inl, nIn: inl.length, nAll: pts.length };
+}
+
+function runOnce(seed) {
+  const sc = scene(), rnd = mulberry(seed * 7919 + 11), g = gaussOf(rnd);
+  const fits = {}, first = {}, roiN = {}, hiN = {}; for (const w of WHEELS) { fits[w] = []; roiN[w] = 0; hiN[w] = 0; }
+  const floorPts = [];
+  for (let f = 0; f < S.frames; f++) {
+    for (const w of WHEELS) {
+      const pts = []; for (const i of sc.roiIdx[w]) { const q = noisy(sc, i, g); if (inROI(q.p, sc.nomC[w])) pts.push(q); }
+      const r = fitWheel(pts, rnd, sc.Rd);
+      if (f === 0) { first[w] = r; first[w].roi = pts; roiN[w] = pts.length; hiN[w] = r.hi.length; }
+      if (r.ok) fits[w].push(r.c3);
+    }
+    if (floorPts.length < 9000) for (const i of sc.floorIdx) floorPts.push(noisy(sc, i, g).p);
+  }
+  const disp = sc.dispIdx.map(i => noisy(sc, i, g));
+  const floor = fitFloor(floorPts, rnd);
+  const C = {}; let fail = null;
+  for (const w of WHEELS) { if (!fits[w].length) { fail = fail || `${w}: ${first[w].why || "실패"}${first[w].roi.length === 0 ? " (ROI 안에 점 없음)" : ""}`; continue; } C[w] = scl(fits[w].reduce(add, [0, 0, 0]), 1 / fits[w].length); }
+  const res = { sc, first, fits, C, floor, disp, roiN, hiN, fail };
+  if (fail) return res;
+  const n = floor.n, pf = floor.c, proj = p => sub(p, scl(n, dot(sub(p, pf), n)));
+  const mr = scl(add(C.RL, C.RR), 0.5), mf = scl(add(C.FL, C.FR), 0.5), dv = sub(mf, mr), dvp = sub(dv, scl(n, dot(dv, n)));
+  const x = nrm(dvp), y = cross(n, x), o = proj(mr), R = cols(x, y, n);
+  res.est = T(R, o); res.wb = len(dvp);
+  res.trackF = len(sub(C.FL, C.FR)); res.trackR = len(sub(C.RL, C.RR));
+  const dR = mm(tr3(sc.Rt), R); res.eRot = ypr(dR).map(v => v * R2D); res.ePos = mvT(sc.Rt, sub(o, sc.ot)).map(v => v * 1000);
+  res.tiltEst = Math.acos(Math.min(1, n[2])) * R2D;
+  return res;
+}
+//</core>
+</script>
+<script>
+(function () {
+const $ = id => document.getElementById(id);
+let R = null, rep = null;
+const fmtS = { yaw: v => sgn(v, 1) + "°", dx: v => sgn(v, 0) + " cm", tilt: v => v.toFixed(1) + "°", sig: v => v + " mm", sigI: v => v.toFixed(0), tau: v => v.toFixed(0), frames: v => v + "장", disc: v => v + " cm" };
+for (const k in fmtS) bindSlider(k, fmtS[k], v => { S[k] = v; rep = null; run(); });
+$("preset").onchange = e => { S.preset = e.target.value; rep = null; run(); };
+$("wheel").onchange = e => { S.wheel = e.target.value; draw(); };
+document.querySelectorAll("#steps li").forEach(li => li.onclick = () => { S.stage = +li.dataset.s; draw(); });
+$("prev").onclick = () => { S.stage = Math.max(0, S.stage - 1); draw(); };
+$("next").onclick = () => { S.stage = Math.min(5, S.stage + 1); draw(); };
+$("reseed").onclick = () => { S.seed++; run(); };
+$("rep3").onclick = () => { const base = S.seed * 100; rep = [1, 2, 3].map(k => runOnce(base + k)); drawRep(); };
+
+function run() { R = runOnce(S.seed); draw(); drawRep(); }
+const icol = I => I > S.tau ? "#e8b84a" : `rgb(${60 + I * 1.3 | 0},${75 + I * 1.3 | 0},${92 + I * 1.2 | 0})`;
+
+function drawTop() {
+  const { g, w, h } = fitCanvas($("top")), sc = R.sc, P = sc.P, st = S.stage;
+  const m = viewMap(w, h, -3.6, P.wb + 3.6, -4.2, 4.2), X = p => m.X(p[0]), Y = p => m.Y(p[1]);
+  g.strokeStyle = "#17222e"; g.lineWidth = 1;
+  for (let x = Math.ceil(-3.6); x <= P.wb + 3.6; x++) { g.beginPath(); g.moveTo(m.X(x), m.Y(-4.2)); g.lineTo(m.X(x), m.Y(4.2)); g.stroke(); }
+  for (let y = -4; y <= 4; y++) { g.beginPath(); g.moveTo(m.X(-3.6), m.Y(y)); g.lineTo(m.X(P.wb + 3.6), m.Y(y)); g.stroke(); }
+  // true body footprint
+  const Tt = sc.Tt, foot = [[P.bx[0], -P.hw, 0], [P.bx[1], -P.hw, 0], [P.bx[1], P.hw, 0], [P.bx[0], P.hw, 0]].map(p => tapp(Tt, p));
+  g.fillStyle = "rgba(58,75,96,.35)"; g.beginPath(); foot.forEach((p, i) => i ? g.lineTo(X(p), Y(p)) : g.moveTo(X(p), Y(p))); g.closePath(); g.fill();
+  // points
+  const inAnyROI = q => WHEELS.some(wh => inROI(q.p, sc.nomC[wh]));
+  for (const q of R.disp) {
+    let col, s = 1.4;
+    if (st === 0) col = q.type === 0 ? "rgba(110,128,150,.35)" : icol(q.I);
+    else { const roi = inAnyROI(q); if (!roi) col = st >= 4 && q.type === 0 && Math.abs(dot(R.floor.n, sub(q.p, R.floor.c))) < 0.02 + 2 * S.sig / 1000 ? "rgba(127,224,196,.22)" : "rgba(90,105,125,.18)";
+      else if (st === 1) col = "rgba(30,155,215,.85)"; else col = q.I > S.tau ? "#e8b84a" : "rgba(30,155,215,.25)"; if (roi && q.I > S.tau && st >= 2) s = 2.2; }
+    g.fillStyle = col; g.fillRect(X(q.p) - s / 2, Y(q.p) - s / 2, s, s);
+  }
+  if (st >= 1) { g.strokeStyle = "#1e9bd7"; g.setLineDash([4, 3]); g.lineWidth = 1.2; for (const wh of WHEELS) { const c = sc.nomC[wh]; g.strokeRect(m.X(c[0] - 0.5), m.Y(c[1] + 0.5), m.s, m.s); } g.setLineDash([]); }
+  g.font = "600 11px " + FONT;
+  if (st >= 3) for (const wh of WHEELS) { const c = R.C[wh]; if (!c) continue; g.strokeStyle = "#fff"; g.lineWidth = 2; const x = X(c), y = Y(c); g.beginPath(); g.moveTo(x - 6, y); g.lineTo(x + 6, y); g.moveTo(x, y - 6); g.lineTo(x, y + 6); g.stroke(); g.fillStyle = "#e6edf5"; g.fillText(wh, x + 7, y + (WSIDE[wh] > 0 ? -6 : 14)); }
+  if (st >= 5 && R.est) {
+    const L = 1.4, axes = (Tf, cx, cy, dash) => { const o = Tf.t, px = tapp(Tf, [L, 0, 0]), py = tapp(Tf, [0, L, 0]); g.setLineDash(dash); arrow(g, X(o), Y(o), X(px), Y(px), cx, 2.2); arrow(g, X(o), Y(o), X(py), Y(py), cy, 2.2); g.setLineDash([]); };
+    axes(sc.Tt, "rgba(255,255,255,.65)", "rgba(255,255,255,.65)", [5, 4]);
+    axes(R.est, "#e5604f", "#5fd39a", []);
+    const o = R.est.t; g.fillStyle = "#fff"; g.beginPath(); g.arc(X(o), Y(o), 3.5, 0, 7); g.fill();
+    g.fillStyle = "#e5604f"; g.fillText("x (추정)", X(tapp(R.est, [L, 0, 0])) + 4, Y(tapp(R.est, [L, 0, 0])) - 4);
+    g.fillStyle = "#5fd39a"; g.fillText("y", X(tapp(R.est, [0, L, 0])) + 4, Y(tapp(R.est, [0, L, 0])));
+  }
+  sc.LID.forEach((p, i) => { g.fillStyle = "#1e9bd7"; g.beginPath(); g.arc(X(p), Y(p), 5, 0, 7); g.fill(); g.fillStyle = "#e6edf5"; g.fillText(i ? "LiDAR B" : "LiDAR A", X(p) + (i ? 8 : -56), Y(p) + (i ? 4 : -8)); });
+  g.font = "11px " + FONT; g.fillStyle = "#8a9bb0"; g.fillText("W x →", w - 50, h - 8);
+  if (st >= 5) { g.fillText("실선 = 추정 · 점선(흰) = 실제", 8, h - 8); }
+}
+function drawSide() {
+  const { g, w, h } = fitCanvas($("side")), sc = R.sc, P = sc.P, st = S.stage;
+  const zt = 2 * P.r + 0.6, m = viewMap(w, h, -1.6, P.wb + 1.6, -0.25, zt, 6), X = p => m.X(p[0]), Y = p => m.Y(p[2]);
+  const y0 = P.hw - 0.3, y1 = sc.ty + 0.7;
+  for (const q of R.disp) {
+    if (q.li !== 0 || q.p[1] < y0 || q.p[1] > y1 || q.p[2] > zt) continue;
+    let col = q.type === 0 ? "rgba(110,128,150,.45)" : icol(q.I); if (st >= 2 && q.I <= S.tau) col = "rgba(110,128,150,.3)";
+    g.fillStyle = col; g.fillRect(X(q.p) - 0.8, Y(q.p) - 0.8, 1.6, 1.6);
+  }
+  if (st >= 4) { // estimated floor line at y = ty (left side)
+    const n = R.floor.n, c = R.floor.c, zAt = x => c[2] - (n[0] * (x - c[0]) + n[1] * (sc.ty - c[1])) / n[2];
+    g.strokeStyle = "#7fe0c4"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(m.X(-1.6), m.Y(zAt(-1.6))); g.lineTo(m.X(P.wb + 1.6), m.Y(zAt(P.wb + 1.6))); g.stroke();
+    g.fillStyle = "#7fe0c4"; g.font = "11px " + FONT; g.fillText("바닥 평면 (RANSAC)", m.X(-1.5), m.Y(zAt(-1.5)) + 13);
+  }
+  if (st >= 3) for (const wh of ["FL", "RL"]) { const c = R.C[wh]; if (!c) continue; g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.arc(X(c), Y(c), sc.Rd * m.s, 0, 7); g.stroke(); g.fillStyle = "#fff"; g.fillRect(X(c) - 2, Y(c) - 2, 4, 4); }
+  if (st >= 5 && R.est) { const o = R.est.t, mr = scl(add(R.C.RL, R.C.RR), 0.5); g.strokeStyle = "#e8b84a"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(mr), Y(mr)); g.lineTo(X(o), Y(o)); g.stroke(); g.setLineDash([]); g.fillStyle = "#e8b84a"; g.beginPath(); g.arc(X(o), Y(o), 4, 0, 7); g.fill(); g.font = "11px " + FONT; g.fillText("원점 = 뒤축 중점의 바닥 투영", X(o) + 8, Y(o) - 6); }
+  g.fillStyle = "#8a9bb0"; g.font = "11px " + FONT; g.fillText("왼쪽 측면 띠 (LiDAR A)", 8, 14);
+}
+function drawZoom() {
+  const { g, w, h } = fitCanvas($("zoom")), sc = R.sc, f = R.first[S.wheel], Rd = sc.Rd, st = S.stage;
+  const E = Rd * 1.7, m = viewMap(w, h, -E * w / h, E * w / h, -E, E, 6), X = p => m.X(p[0]), Y = p => m.Y(p[1]);
+  g.font = "11px " + FONT;
+  if (st < 2 || !f.u) { g.fillStyle = "#8a9bb0"; g.fillText(st < 2 ? "③ 강도 임계 단계부터 표시됩니다" : `${S.wheel}: ${f.why || "점 없음"}`, 10, 18); return; }
+  const tc = sub(sc.trueC[S.wheel], f.pc), tc2 = [dot(tc, f.u), dot(tc, f.v)];
+  g.strokeStyle = "rgba(255,255,255,.55)"; g.setLineDash([4, 4]); g.lineWidth = 1.2; g.beginPath(); g.arc(X(tc2), Y(tc2), Rd * m.s, 0, 7); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "rgba(232,184,74,.55)"; for (const p of f.hi2) g.fillRect(X(p) - 1.5, Y(p) - 1.5, 3, 3);
+  if (st >= 3 && f.edges) {
+    f.edges.forEach((e, k) => { const inl = f.ein && f.ein[k]; g.strokeStyle = inl ? "#5fd39a" : "#e5604f"; g.lineWidth = 1.6; g.beginPath(); g.arc(X(e), Y(e), 4, 0, 7); g.stroke(); });
+    if (f.circ) { g.strokeStyle = "#e8b84a"; g.lineWidth = 2; g.beginPath(); g.arc(X(f.circ.c), Y(f.circ.c), f.circ.r * m.s, 0, 7); g.stroke(); g.fillStyle = "#e8b84a"; g.fillRect(X(f.circ.c) - 2.5, Y(f.circ.c) - 2.5, 5, 5); }
+    g.fillStyle = "#fff"; g.fillRect(X(tc2) - 1.5, Y(tc2) - 1.5, 3, 3);
+  }
+  g.fillStyle = "#8a9bb0";
+  g.fillText("노란 점 = 강도>τ · 원 = 링별 가장자리 점 (초록 RANSAC 인라이어 / 빨강 제외)", 8, 14);
+  if (f.circ && st >= 3) g.fillText(`피팅 반지름 ${(f.circ.r * 100).toFixed(1)} cm (실제 ${(Rd * 100).toFixed(1)}) · 점선 = 실제 원판`, 8, h - 8);
+}
+function tile(id, v, sub, cls) { const el = $(id); el.querySelector(".v").innerHTML = v; if (sub != null) el.querySelector(".s").textContent = sub; el.classList.remove("over", "bad", "good"); if (cls) el.classList.add(cls); }
+function draw() {
+  document.querySelectorAll("#steps li").forEach(li => { const s = +li.dataset.s; li.classList.toggle("cur", s === S.stage); li.classList.toggle("done", s < S.stage); });
+  drawTop(); drawSide(); drawZoom();
+  const sc = R.sc, st = S.stage, fr = S.frames;
+  const msgs = [
+    `프레임당 LiDAR A ${sc.nCount[0].toLocaleString()}점 · LiDAR B ${sc.nCount[1].toLocaleString()}점 (같은 스캔 패턴, 프레임마다 노이즈만 새로)`,
+    `ROI(예상 바퀴 위치 ±0.5 m) 안 점 수: ` + WHEELS.map(wh => `${wh} ${R.roiN[wh]}`).join(" · ") + (R.fail && /ROI/.test(R.fail) ? ` — ⚠ ${R.fail}` : ""),
+    `강도 > τ=${S.tau} 점 수: ` + WHEELS.map(wh => `${wh} ${R.hiN[wh]}`).join(" · ") + ` (원판은 재귀반사라 강도 ≈ 190)`,
+    `원 피팅 성공 프레임: ` + WHEELS.map(wh => `${wh} ${R.fits[wh].length}/${fr}`).join(" · ") + ` → 프레임 평균으로 바퀴 중심 확정`,
+    `바닥 RANSAC: 인라이어 ${R.floor.nIn.toLocaleString()} / ${R.floor.nAll.toLocaleString()}점 · 법선과 W z의 각도 ${(Math.acos(Math.min(1, R.floor.n[2])) * R2D).toFixed(2)}°`,
+    R.est ? `T(W→vehicle): 원점 (${R.est.t.map(v => v.toFixed(3)).join(", ")}) m · yaw ${(Math.atan2(R.est.R[3], R.est.R[0]) * R2D).toFixed(2)}°` : `차량 좌표계 계산 불가 — ${R.fail}`,
+  ];
+  $("status").innerHTML = (R.fail ? `<b style="color:var(--bad)">⚠ ${R.fail}</b> · ` : "") + msgs[st];
+  if (R.est) {
+    const p = R.ePos, r = R.eRot, mxp = Math.max(...p.map(Math.abs)), mxr = Math.max(...r.map(Math.abs));
+    tile("t-p", p.map(v => sgn(v, 1)).join(" ") + "<small> mm</small>", "추정 − 실제, 차량 좌표 (mm)", mxp > 20 ? "over" : "good");
+    tile("t-r", r.map(v => sgn(v, 3)).join(" ") + "<small>°</small>", "추정 − 실제 (°)", mxr > 0.1 ? "over" : "good");
+    const dwb = (R.wb - sc.P.wb) * 1000;
+    tile("t-w", `${R.wb.toFixed(3)}<small> m (${sgn(dwb, 1)} mm)</small>`, `공칭 ${sc.P.wb.toFixed(2)} m · 좌우 타깃 간격 앞 ${R.trackF.toFixed(3)} / 뒤 ${R.trackR.toFixed(3)} m`, Math.abs(dwb) > 15 ? "over" : "good");
+  } else { tile("t-p", "실패", R.fail, "bad"); tile("t-r", "–", null, "bad"); tile("t-w", "–", "", "bad"); }
+  tile("t-f", `${R.floor ? (Math.acos(Math.min(1, R.floor.n[2])) * R2D).toFixed(2) : "–"} / ${S.tilt.toFixed(2)}<small>°</small>`, `바닥을 무시하고 W z를 쓰면 pitch·roll 오차 ≈ ${S.tilt.toFixed(1)}°`);
+}
+function drawRep() {
+  if (!rep) { $("rep").innerHTML = `<tr><td style="color:var(--muted);font-family:var(--f-ui)">오른쪽 「반복 측정 3회」를 누르세요. (설정을 바꾸면 초기화)</td></tr>`; return; }
+  const H = ["", "x mm", "y mm", "z mm", "yaw °", "pitch °", "roll °", "축거 mm"];
+  let s = "<tr>" + H.map(x => `<th>${x}</th>`).join("") + "</tr>";
+  const rows = rep.map(r => r.est ? [...r.ePos, ...r.eRot, (r.wb - r.sc.P.wb) * 1000] : null);
+  rows.forEach((v, k) => { s += `<tr><td>측정 ${k + 1}</td>` + (v ? v.map((x, j) => `<td>${sgn(x, j >= 3 && j < 6 ? 3 : 1)}</td>`).join("") : `<td colspan="7" style="color:var(--bad)">실패 — ${rep[k].fail}</td>`) + "</tr>"; });
+  const okr = rows.filter(Boolean);
+  if (okr.length >= 2) s += `<tr class="hl"><td>표준편차</td>` + okr[0].map((_, j) => `<td>${std(okr.map(r => r[j])).toFixed(j >= 3 && j < 6 ? 3 : 1)}</td>`).join("") + "</tr>";
+  $("rep").innerHTML = s;
+}
+let rt = null; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => R && draw(), 60); }).observe(document.body);
+run();
+$("rep3").click();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LiDAR-LiDAR Calibration 가상 실험</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="./lab.css">
+<style>
+#before, #after { aspect-ratio: 1.75; }
+#chart { aspect-ratio: 2.3; }
+.seg { display: inline-flex; gap: 4px; }
+.seg button.b { padding: 3px 9px; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hrow">
+    <div class="brand">LiDAR-LiDAR Calibration 가상 실험<small>fantaG_01 (calibration.json 2026-11-24) · 구멍 보드 중심 → Kabsch 초기 정렬 → 벽·바닥 point-to-plane ICP 정밀화 → 겹침 잔차 판정</small></div>
+    <nav class="links" aria-label="실습 목록">
+      <a href="./index.html">룸 보강 실습 홈</a><a href="./ego.html">Ego-Vehicle</a><a href="./lidar-lidar.html" aria-current="page">LiDAR-LiDAR</a><a href="./cam-cam.html">Camera-Camera</a><a href="./miscal.html">Miscalibration 감지</a>
+    </nav>
+  </header>
+  <main>
+    <div class="left">
+      <div class="row2">
+        <section class="card"><h2>(a) 보정 전 — 초기값으로 겹침 (위에서, base_link) <span>높이 0.25 m 이상 점만</span></h2><canvas id="before" class="view" aria-label="보정 전 두 LiDAR 점군"></canvas></section>
+        <section class="card"><h2>(b) 보정 후 <span class="seg" id="stageSeg"><button class="b" data-st="1">Kabsch 후</button><button class="b on" data-st="2">ICP 후</button></span></h2><canvas id="after" class="view" aria-label="보정 후 두 LiDAR 점군"></canvas></section>
+      </div>
+      <div class="tiles">
+        <div class="tile" style="--c:var(--warn)" id="t-rot"><div class="k">회전 오차 (실제 대비)</div><div class="v">–</div><div class="s"></div></div>
+        <div class="tile" style="--c:var(--sky)" id="t-tr"><div class="k">이동 오차 (실제 대비)</div><div class="v">–</div><div class="s"></div></div>
+        <div class="tile" style="--c:var(--mint)" id="t-res"><div class="k">겹침 잔차 RMS (벽·바닥)</div><div class="v">–</div><div class="s"></div></div>
+        <div class="tile" id="t-b"><div class="k">공통 보드 · 구멍 중심</div><div class="v">–</div><div class="s"></div></div>
+      </div>
+      <div class="banner ok" id="banner">–</div>
+      <div class="row2">
+        <section class="card"><h2>ICP 반복별 수렴 <span><b style="color:var(--mint)">잔차 RMS (cm)</b> · <b style="color:var(--warn)">회전 오차 (°, 오른쪽 축)</b></span></h2><canvas id="chart" class="view" aria-label="ICP 수렴 그래프"></canvas></section>
+        <section class="card"><h2>회전 오차 → 거리별 어긋남 <span>어긋남 = d · tan θ</span></h2>
+          <div class="tw"><table class="t" id="dist"></table></div>
+          <h2 style="margin-top:10px">추정 T(base←LiDAR j) vs calibration.json</h2>
+          <div class="tw"><table class="t" id="est"></table></div>
+        </section>
+      </div>
+    </div>
+    <aside>
+      <p class="how"><b>어떻게 보나요</b> — 왼쪽은 초기값(CAD·이전값)으로 겹친 모습이라 <b>벽이 두 겹</b>입니다. 각 LiDAR가 찾은 <b>보드 구멍 중심</b>끼리 Kabsch로 맞추면 거의 붙고, 이어서 <b>벽·바닥 ICP</b>가 cm 단위로 다듬습니다. 겹침 잔차가 임계보다 작으면 통과. 아래 표는 남은 회전 오차가 먼 거리에서 얼마나 커지는지 보여 줍니다.</p>
+      <div class="lbl">LiDAR 쌍 (기준 i는 base_link에 이미 정합)</div>
+      <label class="sel">기준 i<select id="ref"></select></label>
+      <label class="sel">보정 대상 j<select id="tgt"></select></label>
+      <div class="lbl">초기 오정렬 (j의 초기값)</div>
+      <label class="sz">회전<input type="range" id="rot" min="0" max="25" step="0.1" value="3"><output id="rot-o"></output></label>
+      <label class="sz">이동<input type="range" id="trans" min="0" max="150" step="1" value="20"><output id="trans-o"></output></label>
+      <div class="lbl">측정 · 룸</div>
+      <label class="sz">거리 노이즈 σ<input type="range" id="noise" min="0" max="5" step="0.1" value="1"><output id="noise-o"></output></label>
+      <label class="sz">구멍 보드 수<input type="range" id="boards" min="0" max="8" step="1" value="6"><output id="boards-o"></output></label>
+      <label class="sz">잔차 임계<input type="range" id="thr" min="0.5" max="8" step="0.1" value="3"><output id="thr-o"></output></label>
+      <label class="chk"><input type="checkbox" id="skipK"> Kabsch 건너뛰기 (초기값에서 바로 ICP)</label>
+      <div class="btns"><button class="b pri" id="rerun">새 노이즈로 다시 실행</button></div>
+      <p class="note">외부 파라미터는 calibration.json의 T_base_link_lidar 그대로(참값으로 사용). base_link z = 0을 바닥으로 가정. 룸 28 × 14 m, 벽 높이 5 m, 차체는 상자(x −2.9~7.6 m, |y| ≤ 1.15 m)로 가림 계산. 수직 FOV: OT128 −25°~+15°, QT128 ±52.6°. 구멍 중심 검출 오차는 σ<sub>h</sub> = 4 mm + 0.6·σ로 단순화. ICP 법선은 기준 점군의 이웃 PCA로 추정.</p>
+    </aside>
+  </main>
+</div>
+<script src="./lab.js"></script>
+<script>
+//<core>
+// ---- fantaG_01 extrinsics: T_base_link_lidar (calibration.json, 2026-11-24) ----
+const LIDARS = {
+  ot128_left:  { model: "OT128", M: [[-0.601022207, -0.799222062, -0.00404995, 7.749749001], [0.798984574, -0.600954347, 0.021852314, 1.231942413], [-0.019898687, 0.009897878, 0.999753007, 2.880208139]] },
+  ot128_right: { model: "OT128", M: [[0.580306321, -0.814228234, -0.016641993, 7.775826833], [0.814314075, 0.580419017, -0.002520498, -1.196034218], [0.01171159, -0.012089149, 0.999858336, 2.899295023]] },
+  qt128_left:  { model: "QT128", M: [[-0.971071518, -0.225663836, -0.078076506, 7.856804908], [0.229867046, -0.971950278, -0.049737288, 1.282867386], [-0.064662575, -0.066245679, 0.995705911, 1.053866422]] },
+  qt128_right: { model: "QT128", M: [[0.971389278, -0.227068904, -0.069588668, 7.902081892], [0.229472933, 0.972893279, 0.028650305, -1.220165718], [0.061196754, -0.043799315, 0.997164268, 1.035475838]] },
+  qt128_rear:  { model: "QT128", M: [[0.020120971, 0.997054984, -0.074003418, -2.983097549], [-0.999764898, 0.01946689, -0.009549302, -0.18765428], [-0.008080563, 0.074178161, 0.997212267, 1.089201808]] },
+};
+const FOVS = { OT128: [-25, 15, 120], QT128: [-52.6, 52.6, 50] };
+for (const k in LIDARS) { const L = LIDARS[k]; Object.assign(L, fromM(L.M)); const f = FOVS[L.model]; L.el0 = f[0]; L.el1 = f[1]; L.rmax = f[2]; }
+const BODY = { mn: [-2.9, -1.15, 0.35], mx: [7.6, 1.15, 3.3] };
+const ROOM = { x0: -9, x1: 19, y0: -7, y1: 7, h: 5 };
+const BOARD_C = [[12.5, 0, 1.5], [-6.5, 0, 1.4], [11, 4.2, 1.3], [11, -4.2, 1.6], [-5, 3.9, 1.6], [-5, -3.9, 1.4], [4.5, 4.9, 1.5], [4.5, -4.9, 1.3]];
+const BOARDS = BOARD_C.map((c, k) => {
+  const f = [2.5, 0, c[2]], n = nrm(sub(f, c)), u = nrm(cross([0, 0, 1], n)), v = cross(n, u);
+  const at = (a, b) => add(c, add(scl(u, a), scl(v, b)));
+  return { k, c, n, u, v, at, holes: [[-0.25, -0.2], [0.25, -0.2], [0.25, 0.2], [-0.25, 0.2]].map(([a, b]) => at(a, b)) };
+});
+const S = { ref: "ot128_left", tgt: "ot128_right", rot: 3, trans: 20, noise: 1, boards: 6, thr: 3, skipK: false, stage: 2, seed: 1 };
+
+function visible(L, p) {
+  const v = mvT(L.R, sub(p, L.t)), r = len(v); if (r < 0.8 || r > L.rmax) return false;
+  const el = Math.asin(v[2] / r) * R2D; if (el < L.el0 || el > L.el1) return false;
+  return !segHitsBox(L.t, p, BODY.mn, BODY.mx);
+}
+// random surface samples seen by one LiDAR (each LiDAR samples independently), with range noise along the ray; returned in BASE frame (true geometry + noise)
+function scan(L, rnd, g, nb) {
+  const out = [], sig = S.noise / 100;
+  const push = (p, kind) => { if (!visible(L, p)) return; const d = sub(p, L.t); out.push({ p: add(p, scl(nrm(d), sig * g())), kind }); };
+  const W = ROOM, area = (W.x1 - W.x0) * (W.y1 - W.y0);
+  for (let i = 0; i < area * 14; i++) { const x = W.x0 + rnd() * (W.x1 - W.x0), y = W.y0 + rnd() * (W.y1 - W.y0); if (x > BODY.mn[0] - 0.2 && x < BODY.mx[0] + 0.2 && Math.abs(y) < BODY.mx[1] + 0.2) continue; push([x, y, 0], "floor"); }
+  const walls = [[[W.x0, W.y0], [W.x1, W.y0]], [[W.x1, W.y0], [W.x1, W.y1]], [[W.x1, W.y1], [W.x0, W.y1]], [[W.x0, W.y1], [W.x0, W.y0]]];
+  for (const [a, b] of walls) { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let i = 0; i < l * W.h * 14; i++) { const s = rnd(), z = 0.05 + rnd() * (W.h - 0.05); push([a[0] + s * (b[0] - a[0]), a[1] + s * (b[1] - a[1]), z], "wall"); } }
+  for (const B of BOARDS.slice(0, nb)) for (let i = 0; i < 420; i++) {
+    const a = (rnd() - 0.5) * 1.0, b = (rnd() - 0.5) * 0.8; if ([[-0.25, -0.2], [0.25, -0.2], [0.25, 0.2], [-0.25, 0.2]].some(h => Math.hypot(a - h[0], b - h[1]) < 0.1)) continue;
+    push(B.at(a, b), "board");
+  }
+  return out;
+}
+// voxel hash for nearest neighbour
+function Grid(pts, cell) {
+  const m = new Map(), key = (i, j, k) => i * 73856093 ^ j * 19349663 ^ k * 83492791;
+  pts.forEach((p, idx) => { const k = key(Math.floor(p[0] / cell), Math.floor(p[1] / cell), Math.floor(p[2] / cell)); let a = m.get(k); if (!a) m.set(k, a = []); a.push(idx); });
+  return {
+    near(q, r, cb) { const i0 = Math.floor(q[0] / cell), j0 = Math.floor(q[1] / cell), k0 = Math.floor(q[2] / cell), n = Math.ceil(r / cell);
+      for (let i = i0 - n; i <= i0 + n; i++) for (let j = j0 - n; j <= j0 + n; j++) for (let k = k0 - n; k <= k0 + n; k++) { const a = m.get(key(i, j, k)); if (a) for (const idx of a) cb(idx); } },
+    nn(q, r) { let best = -1, bd = r * r; this.near(q, r, idx => { const p = pts[idx], d = (p[0]-q[0])**2 + (p[1]-q[1])**2 + (p[2]-q[2])**2; if (d < bd) { bd = d; best = idx; } }); return best; },
+  };
+}
+function normals(pts, grid) {
+  return pts.map(p => { const nb = []; grid.near(p, 0.45, i => { const q = pts[i]; if ((q[0]-p[0])**2 + (q[1]-p[1])**2 + (q[2]-p[2])**2 < 0.2) nb.push(q); }); return nb.length >= 5 ? planePCA(nb).n : null; });
+}
+function residual(Tj, src, tgt, grid, nrms, maxd) {
+  let s = 0, n = 0; for (const q of src) { const p = tapp(Tj, q), i = grid.nn(p, maxd); if (i < 0 || !nrms[i]) continue; const r = dot(nrms[i], sub(p, tgt[i])); s += r * r; n++; }
+  return { rms: n ? Math.sqrt(s / n) : NaN, frac: n / src.length };
+}
+function icp(Tinit, src, tgt, grid, nrms, trueT) {
+  let Tc = { R: Tinit.R.slice(), t: Tinit.t.slice() }; const hist = [], huber = 0.05;
+  const err = X => [rotAngle(mm(tr3(trueT.R), X.R)) * R2D, len(sub(X.t, trueT.t)) * 100];
+  for (let it = 0; it < 40; it++) {
+    const maxd = it < 10 ? 1.0 : it < 20 ? 0.5 : 0.25;
+    const A = [...Array(6)].map(() => Array(6).fill(0)), b = Array(6).fill(0); let s2 = 0, n = 0;
+    for (const q of src) {
+      const p = tapp(Tc, q), i = grid.nn(p, maxd); if (i < 0 || !nrms[i]) continue;
+      const nn = nrms[i], r = dot(nn, sub(p, tgt[i])), J = [...cross(p, nn), ...nn], w = Math.abs(r) < huber ? 1 : huber / Math.abs(r);
+      for (let a = 0; a < 6; a++) { b[a] -= w * J[a] * r; for (let c = 0; c < 6; c++) A[a][c] += w * J[a] * J[c]; }
+      s2 += r * r; n++;
+    }
+    const e = err(Tc); hist.push({ rms: n ? Math.sqrt(s2 / n) * 100 : NaN, rot: e[0], tr: e[1], n });
+    if (n < 30) break;
+    for (let a = 0; a < 6; a++) A[a][a] += 1e-6 * (A[a][a] + 1);
+    const x = solve(A, b); if (!x) break;
+    const dR = rotVec([x[0], x[1], x[2]]); Tc = { R: mm(dR, Tc.R), t: add(mv(dR, Tc.t), [x[3], x[4], x[5]]) };
+    if (len(x.slice(0, 3)) < 1e-7 && len(x.slice(3)) < 1e-6 && it > 20) break;
+  }
+  const e = err(Tc); return { T: Tc, hist, rot: e[0], tr: e[1] };
+}
+function runLL() {
+  const Li = LIDARS[S.ref], Lj = LIDARS[S.tgt], rnd = mulberry(S.seed * 104729 + 17), g = gaussOf(rnd);
+  const si = scan(Li, rnd, g, S.boards), sj = scan(Lj, rnd, g, S.boards);
+  const toJ = p => mvT(Lj.R, sub(p, Lj.t));                                  // base -> sensor j (what LiDAR j actually reports)
+  const tgtAll = si.filter(o => o.kind !== "board").map(o => o.p);
+  const srcAll = sj.filter(o => o.kind !== "board").map(o => toJ(o.p));
+  // subsample
+  const pick = (a, n) => a.length <= n ? a : a.filter((_, i) => (i * 2654435761 >>> 0) % a.length < n);
+  const tgt = pick(tgtAll, 6000), src = pick(srcAll, 2500);
+  const grid = Grid(tgt, 0.5), nrms = normals(tgt, grid);
+  // initial guess for j
+  const ax = nrm([0.25, -0.35, 1]), T0 = { R: mm(rotAxis(ax, S.rot * D2R), Lj.R), t: add(Lj.t, scl(nrm([1, -0.6, 0.3]), S.trans / 100)) };
+  // hole centres: boards fully visible & facing both sensors
+  const sh = 0.004 + 0.6 * S.noise / 100, seesBoard = (L, B) => { const d = sub(L.t, B.c); return dot(B.n, d) > 0.15 * len(d) && len(d) < 25 && B.holes.every(h => visible(L, h)); };
+  const common = BOARDS.slice(0, S.boards).filter(B => seesBoard(Li, B) && seesBoard(Lj, B));
+  const P = [], Q = [];
+  for (const B of common) for (const h of B.holes) { const hi = add(mvT(Li.R, sub(h, Li.t)), [sh * g(), sh * g(), sh * g()]), hj = add(toJ(h), [sh * g(), sh * g(), sh * g()]); P.push(hj); Q.push(tapp(Li, hi)); }
+  const kab = !S.skipK && P.length >= 3 ? kabsch(P, Q) : null;
+  const Tk = kab || T0;
+  const ic = icp(Tk, src, tgt, grid, nrms, Lj);
+  const errOf = X => [rotAngle(mm(tr3(Lj.R), X.R)) * R2D, len(sub(X.t, Lj.t)) * 100];
+  return { Li, Lj, si, sj, toJ, T0, Tk, kab, common, nHoles: P.length, ic, e0: errOf(T0), ek: errOf(Tk), ei: [ic.rot, ic.tr],
+    r0: residual(T0, src, tgt, grid, nrms, 0.3), rk: residual(Tk, src, tgt, grid, nrms, 0.3), ri: residual(ic.T, src, tgt, grid, nrms, 0.3) };
+}
+//</core>
+</script>
+<script>
+(function () {
+const $ = id => document.getElementById(id);
+let R = null;
+const names = Object.keys(LIDARS);
+for (const id of ["ref", "tgt"]) { $(id).innerHTML = names.map(n => `<option value="${n}">${n} (${LIDARS[n].model})</option>`).join(""); $(id).value = S[id]; $(id).onchange = e => { S[id] = e.target.value; if (S.ref === S.tgt) { S.tgt = names.find(n => n !== S.ref); $("tgt").value = S.tgt; } run(); }; }
+const fm = { rot: v => v.toFixed(1) + "°", trans: v => v + " cm", noise: v => v.toFixed(1) + " cm", boards: v => v + "개", thr: v => v.toFixed(1) + " cm" };
+for (const k in fm) bindSlider(k, fm[k], v => { S[k] = v; k === "thr" ? draw() : run(); });
+$("skipK").onchange = e => { S.skipK = e.target.checked; run(); };
+$("rerun").onclick = () => { S.seed++; run(); };
+document.querySelectorAll("#stageSeg button").forEach(b => b.onclick = () => { S.stage = +b.dataset.st; document.querySelectorAll("#stageSeg button").forEach(x => x.classList.toggle("on", x === b)); draw(); });
+
+function run() { R = runLL(); draw(); }
+function drawTopView(cv, Tj, label, col) {
+  const { g, w, h } = fitCanvas(cv);
+  const m = viewMap(w, h, ROOM.x0 - 0.6, ROOM.x1 + 0.6, ROOM.y0 - 0.6, ROOM.y1 + 0.6, 6), X = p => m.X(p[0]), Y = p => m.Y(p[1]);
+  g.strokeStyle = "#17222e"; g.lineWidth = 1; for (let x = ROOM.x0; x <= ROOM.x1; x += 2) { g.beginPath(); g.moveTo(m.X(x), m.Y(ROOM.y0)); g.lineTo(m.X(x), m.Y(ROOM.y1)); g.stroke(); }
+  g.fillStyle = "rgba(58,75,96,.45)"; g.fillRect(m.X(BODY.mn[0]), m.Y(BODY.mx[1]), (BODY.mx[0] - BODY.mn[0]) * m.s, (BODY.mx[1] - BODY.mn[1]) * m.s);
+  for (const B of BOARDS.slice(0, S.boards)) { const a = B.at(-0.5, 0), b = B.at(0.5, 0), cm = R.common.includes(B); g.strokeStyle = cm ? "#e6edf5" : "#5a6a7d"; g.lineWidth = 3; g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke(); }
+  for (const o of R.si) if (o.p[2] > 0.25) { g.fillStyle = "rgba(30,155,215,.75)"; g.fillRect(X(o.p) - 0.9, Y(o.p) - 0.9, 1.8, 1.8); }
+  for (const o of R.sj) if (o.p[2] > 0.25) { const p = tapp(Tj, R.toJ(o.p)); g.fillStyle = col; g.fillRect(X(p) - 0.9, Y(p) - 0.9, 1.8, 1.8); }
+  for (const [L, c] of [[R.Li, "#1e9bd7"], [R.Lj, "#e8b84a"]]) { g.fillStyle = c; g.strokeStyle = "#0b1118"; g.lineWidth = 1.5; g.beginPath(); g.arc(X(L.t), Y(L.t), 4.5, 0, 7); g.fill(); g.stroke(); }
+  g.font = "600 12px " + FONT; g.fillStyle = "#e6edf5"; g.fillText(label, m.X(ROOM.x0) + 6, m.Y(ROOM.y1) + 15);
+  g.font = "11px " + FONT; g.fillStyle = "#1e9bd7"; g.fillText("● i " + S.ref, m.X(ROOM.x0) + 6, m.Y(ROOM.y1) + 30); g.fillStyle = "#e8b84a"; g.fillText("● j " + S.tgt, m.X(ROOM.x0) + 6, m.Y(ROOM.y1) + 44);
+  g.fillStyle = "#8a9bb0"; g.fillText("x 전방 →  · 격자 2 m · 흰 막대 = 공통 보드", w - 196, h - 9);
+}
+function drawChart() {
+  const { g, w, h } = fitCanvas($("chart")), H = R.ic.hist, L = 34, Rr = 38, Tm = 10, B = 20, pw = w - L - Rr, ph = h - Tm - B;
+  const n = Math.max(2, H.length), ymax = Math.max(S.thr * 1.6, Math.min(60, Math.max(...H.map(x => x.rms || 0)) * 1.1)), rmax = Math.max(0.05, Math.max(...H.map(x => x.rot)) * 1.1);
+  const X = i => L + i / (n - 1) * pw, Y = v => Tm + ph - Math.min(1, v / ymax) * ph, Y2 = v => Tm + ph - Math.min(1, v / rmax) * ph;
+  g.font = "10.5px " + MONO; g.strokeStyle = "#22303f"; g.fillStyle = "#8a9bb0";
+  for (let k = 0; k <= 4; k++) { const v = ymax * k / 4; g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.fillText(v.toFixed(v < 10 ? 1 : 0), 2, Y(v) + 4); g.fillText((rmax * k / 4).toFixed(rmax < 1 ? 2 : 1), L + pw + 4, Y(v) + 4); }
+  for (let i = 0; i < n; i += 5) g.fillText(i, X(i) - 4, h - 5);
+  g.strokeStyle = "#e5604f"; g.setLineDash([6, 4]); g.beginPath(); g.moveTo(L, Y(S.thr)); g.lineTo(L + pw, Y(S.thr)); g.stroke(); g.setLineDash([]); g.fillStyle = "#e5604f"; g.fillText(`임계 ${S.thr} cm`, L + 4, Y(S.thr) - 4);
+  const line = (f, Yf, col) => { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); H.forEach((x, i) => { const v = f(x); if (!isFinite(v)) return; i ? g.lineTo(X(i), Yf(v)) : g.moveTo(X(i), Yf(v)); }); g.stroke(); };
+  line(x => x.rms, Y, "#7fe0c4"); line(x => x.rot, Y2, "#e8b84a");
+  g.fillStyle = "#8a9bb0"; g.font = "10.5px " + FONT; g.fillText("반복 →  (대응 거리 1.0 → 0.5 → 0.25 m)", L + pw - 190, Tm + 12);
+}
+function tile(id, v, s, cls) { const el = $(id); el.querySelector(".v").innerHTML = v; el.querySelector(".s").textContent = s; el.classList.remove("over", "bad", "good"); if (cls) el.classList.add(cls); }
+function draw() {
+  const st = S.stage, Tst = st === 1 ? R.Tk : R.ic.T, est = st === 1 ? R.ek : R.ei, res = st === 1 ? R.rk : R.ri;
+  drawTopView($("before"), R.T0, `초기값 · 회전 ${R.e0[0].toFixed(2)}° · 이동 ${R.e0[1].toFixed(1)} cm`, "rgba(232,184,74,.8)");
+  drawTopView($("after"), Tst, `${st === 1 ? (R.kab ? "Kabsch 후" : "Kabsch 없음 (초기값)") : "Kabsch → ICP 후"} · 회전 ${est[0].toFixed(3)}° · 이동 ${est[1].toFixed(2)} cm`, "rgba(232,184,74,.8)");
+  drawChart();
+  tile("t-rot", `${est[0].toFixed(3)}<small>°</small>`, `초기 ${R.e0[0].toFixed(2)}° → Kabsch ${R.ek[0].toFixed(3)}° → ICP ${R.ei[0].toFixed(3)}°`, est[0] > 0.1 ? "over" : "good");
+  tile("t-tr", `${est[1].toFixed(2)}<small> cm</small>`, `초기 ${R.e0[1].toFixed(1)} → Kabsch ${R.ek[1].toFixed(2)} → ICP ${R.ei[1].toFixed(2)} cm`, est[1] > 2 ? "over" : "good");
+  const ok = res.rms * 100 < S.thr && res.frac > 0.5;
+  tile("t-res", `${(res.rms * 100).toFixed(2)}<small> cm</small>`, `초기 ${isFinite(R.r0.rms) ? (R.r0.rms * 100).toFixed(1) : "–"} cm (대응 ${(R.r0.frac * 100).toFixed(0)}%) → 대응 ${(res.frac * 100).toFixed(0)}%`, ok ? "good" : "bad");
+  tile("t-b", `${R.common.length}<small> 개 · ${R.nHoles}점</small>`, R.nHoles >= 3 ? `구멍 중심 σh ≈ ${((0.004 + 0.6 * S.noise / 100) * 1000).toFixed(0)} mm` : "공통 보드 없음 → Kabsch 불가", R.nHoles >= 3 ? null : "bad");
+  const b = $("banner");
+  if (ok) { b.className = "banner ok"; b.innerHTML = `통과 — 겹침 잔차 ${(res.rms * 100).toFixed(2)} cm &lt; 임계 ${S.thr.toFixed(1)} cm <small>노이즈 σ ${S.noise.toFixed(1)} cm 두 점군 → 잔차 하한 ≈ √2·σ = ${(Math.SQRT2 * S.noise).toFixed(2)} cm</small>`; }
+  else { b.className = "banner alert"; b.innerHTML = `불합격 — 겹침 잔차 ${isFinite(res.rms) ? (res.rms * 100).toFixed(2) + " cm" : "계산 불가"} (임계 ${S.thr.toFixed(1)} cm, 대응 ${(res.frac * 100).toFixed(0)}%) <small>${S.skipK || !R.kab ? "초기값이 나쁘면 ICP는 엉뚱한 벽에 붙습니다 → 보드 Kabsch 필요" : "노이즈·임계 확인"}</small>`; }
+  // distance table
+  const ds = [5, 10, 20, 50], rows = [["초기값", R.e0[0]], ["Kabsch 후", R.ek[0]], ["ICP 후", R.ei[0]]];
+  let s = `<tr><th>단계 (θ)</th>${ds.map(d => `<th>${d} m</th>`).join("")}</tr>`;
+  for (const [nm, th] of rows) s += `<tr${nm === (st === 1 ? "Kabsch 후" : "ICP 후") ? ' class="hl"' : ""}><td>${nm} (${th.toFixed(3)}°)</td>${ds.map(d => { const v = d * Math.tan(th * D2R) * 100; return `<td>${v < 10 ? v.toFixed(2) : v.toFixed(1)} cm</td>`; }).join("")}</tr>`;
+  $("dist").innerHTML = s;
+  const yp = Rm => ypr(Rm).map(v => v * R2D);
+  const a = yp(Tst.R), t = yp(R.Lj.R);
+  $("est").innerHTML = `<tr><th></th><th>x</th><th>y</th><th>z (m)</th><th>roll</th><th>pitch</th><th>yaw (°)</th></tr>` +
+    `<tr class="hl"><td>추정</td>${Tst.t.map(v => `<td>${v.toFixed(3)}</td>`).join("")}<td>${a[2].toFixed(2)}</td><td>${a[1].toFixed(2)}</td><td>${a[0].toFixed(2)}</td></tr>` +
+    `<tr><td>json</td>${R.Lj.t.map(v => `<td>${v.toFixed(3)}</td>`).join("")}<td>${t[2].toFixed(2)}</td><td>${t[1].toFixed(2)}</td><td>${t[0].toFixed(2)}</td></tr>`;
+}
+let rt = null; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => R && draw(), 60); }).observe(document.body);
+run();
+})();
+</script>
+</body>
+</html>

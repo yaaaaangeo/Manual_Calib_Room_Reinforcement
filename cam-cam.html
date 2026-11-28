@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Camera-Camera Calibration 가상 실험</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="./lab.css">
+<style>
+#top { aspect-ratio: 1.29; } #img { aspect-ratio: 1.29; }
+.row2.wide { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+.sz { grid-template-columns: 128px minmax(0, 1fr) 58px; }
+.formula { font: 12px/1.6 var(--f-mono); color: var(--fg); margin: 0 0 6px; }
+.formula small { color: var(--muted); font-family: var(--f-ui); }
+@media (max-width: 820px) { .row2.wide { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hrow">
+    <div class="brand">Camera-Camera Calibration 가상 실험 (라이다 경유 연쇄)<small>fantaG_01 카메라 5대 · 각 카메라-LiDAR(base_link) 외부값을 이어 붙여 T(ci→cj) = T(ci→base)·T(base→cj) · 오차도 함께 이어집니다</small></div>
+    <nav class="links" aria-label="실습 목록">
+      <a href="./index.html">룸 보강 실습 홈</a><a href="./ego.html">Ego-Vehicle</a><a href="./lidar-lidar.html">LiDAR-LiDAR</a><a href="./cam-cam.html" aria-current="page">Camera-Camera</a><a href="./miscal.html">Miscalibration 감지</a>
+    </nav>
+  </header>
+  <main>
+    <div class="left">
+      <div class="row2">
+        <section class="card"><h2>(a) 위에서 본 카메라 배치 (base_link) <span>부채꼴 = 수평 FOV 120° <b style="color:var(--warn)">가정</b> · 반경 6 m</span></h2><canvas id="top" class="view" aria-label="카메라 배치와 시야"></canvas></section>
+        <section class="card"><h2>(b) 카메라 j 화면 + 공통 보드 <span><b style="color:var(--mint)">○ 검출 코너</b> · <b style="color:var(--warn)">+ 연쇄 투영</b></span></h2><canvas id="img" class="view" aria-label="카메라 j 렌더 화면"></canvas></section>
+      </div>
+      <div class="tiles">
+        <div class="tile" style="--c:var(--sky)" id="t-T"><div class="k">T(ci→cj) (calibration.json)</div><div class="v">–</div><div class="s"></div></div>
+        <div class="tile" style="--c:var(--warn)" id="t-th"><div class="k">연쇄 회전 오차 (예상 RMS)</div><div class="v">–</div><div class="s"></div></div>
+        <div class="tile" style="--c:var(--mint)" id="t-cm"><div class="k">10 m 앞 물체 어긋남 (예상)</div><div class="v">–</div><div class="s"></div></div>
+        <div class="tile" id="t-chk"><div class="k">공통 보드로 검증 (이번 샘플)</div><div class="v">–</div><div class="s"></div></div>
+      </div>
+      <div class="banner ok" id="banner">–</div>
+      <div class="row2 wide">
+        <section class="card"><h2>연쇄 계산 <span>JSON 규약 T_A_B: p_A = T_A_B · p_B</span></h2>
+          <p class="formula" id="formula"></p>
+          <div class="tw"><table class="t" id="mat"></table></div>
+          <p class="note" style="margin-top:8px" id="errnote"></p>
+        </section>
+        <section class="card"><h2>모든 카메라 쌍 <span>시야 겹침 = 120° 가정 · 공통 보드 배치 가능 여부</span></h2><div class="tw"><table class="t" id="pairs"></table></div></section>
+      </div>
+    </div>
+    <aside>
+      <p class="how"><b>어떻게 보나요</b> — 두 카메라 i, j를 고르면 각자의 카메라-LiDAR 결과를 이어 붙여 둘 사이 변환을 계산합니다. 각 카메라의 오차(px)는 <b>제곱합의 제곱근</b>으로 쌓입니다. 오른쪽 화면의 <b>○(실제 검출)</b>과 <b>+(연쇄로 옮긴 점)</b>의 거리가 곧 연쇄 오차입니다. 시야가 안 겹치는 쌍은 결과는 나오지만 공통 보드로 확인할 수 없습니다.</p>
+      <div class="lbl">카메라 쌍</div>
+      <label class="sel">카메라 i (기준)<select id="ci"></select></label>
+      <label class="sel">카메라 j (보는 쪽)<select id="cj"></select></label>
+      <div class="lbl">카메라별 카메라-LiDAR 오차 (기본값 = JSON image_rmse_px)</div>
+      <div id="sliders" style="display:grid;gap:9px"></div>
+      <label class="sz">이동 오차 σt (각 카메라)<input type="range" id="sigT" min="0" max="5" step="0.1" value="1"><output id="sigT-o"></output></label>
+      <div class="btns"><button class="b pri" id="resample">새 오차 샘플</button><button class="b" id="reset">JSON 값으로</button></div>
+      <p class="note">px → 각도: θ ≈ px / fx (fx ≈ 1011–1016 px). 두 카메라 오차는 독립이라 θ<sub>연쇄</sub> = √(θ<sub>i</sub>² + θ<sub>j</sub>²). 화면은 등거리(f·θ) 근사로 그렸고 실제 rational 왜곡 모델은 생략, 점선 원 = 120° 가정 시야. 보드는 카메라 i가 자세를 정확히 안다고 가정(PnP 오차 0), 검출 코너 노이즈 0.4 px. 차체는 상자(x −2.9~7.6 m, |y| ≤ 1.15 m)로 가림 계산.</p>
+    </aside>
+  </main>
+</div>
+<script src="./lab.js"></script>
+<script>
+//<core>
+// ---- fantaG_01 cameras: T_base_link_camera_optical + intrinsics + quality (calibration.json, 2026-11-24) ----
+const CAMS = {
+  front_left_corner:  { fx: 1014.9323230642, fy: 1014.7571547001, cx: 962.2565625399, cy: 769.8395455476, rmse: 3.197,
+    M: [[0.022344017, 0.005063936, 0.999737517, 7.721590362], [-0.999433159, -0.025074249, 0.022464222, 1.3257265], [0.025181425, -0.999672766, 0.004500806, 2.306671811]] },
+  front_right_corner: { fx: 1014.5283816082, fy: 1014.4220675806, cx: 961.4210771344, cy: 768.1686631339, rmse: 5.078,
+    M: [[0.005156464, -0.002046098, 0.999984612, 7.756027207], [-0.999784584, 0.020094352, 0.005196547, -1.282744705], [-0.020104674, -0.999795995, -0.001942041, 2.246522055]] },
+  rear_left_corner:   { fx: 1010.9534135923, fy: 1011.0572786189, cx: 961.6396211344, cy: 769.0931572618, rmse: 3.188,
+    M: [[0.863272987, 0.066306162, -0.500363111, 7.641721712], [0.504713295, -0.123070667, 0.854469486, 1.301115845], [-0.00492343, -0.990180339, -0.139709184, 2.29415553]] },
+  rear_right_corner:  { fx: 1011.3325302045, fy: 1011.1176994698, cx: 959.5688650493, cy: 768.1377651064, rmse: 4.696,
+    M: [[-0.880195065, 0.096290818, -0.46474157, 7.690367468], [0.470815818, 0.053545826, -0.880605081, -1.282098759], [-0.059909212, -0.993911929, -0.092466012, 2.184625301]] },
+  rear_center:        { fx: 1016.2815224825, fy: 1016.1903664381, cx: 961.060263189, cy: 766.3305451048, rmse: 4.949,
+    M: [[0.010114382, 0.050236337, -0.998686141, -2.940763249], [0.999940646, 0.003537151, 0.010305016, -0.118607579], [0.00405019, -0.998731095, -0.050197579, 1.715801252]] },
+};
+const SHORT = { front_left_corner: "FL", front_right_corner: "FR", rear_left_corner: "RL", rear_right_corner: "RR", rear_center: "RC" };
+const LID_POS = [[7.749749, 1.231942, 2.880208], [7.775827, -1.196034, 2.899295], [7.856805, 1.282867, 1.053866], [7.902082, -1.220166, 1.035476], [-2.983098, -0.187654, 1.089202]];
+const W = 1920, H = 1536, HFOV = 120, HALF = HFOV / 2 * D2R;
+const BODY = { mn: [-2.9, -1.15, 0.35], mx: [7.6, 1.15, 3.3] };
+for (const k in CAMS) { const c = CAMS[k]; c.T = fromM(c.M); c.ax = [c.T.R[2], c.T.R[5], c.T.R[8]]; c.yaw = Math.atan2(c.ax[1], c.ax[0]); c.name = k; }
+const S = { ci: "front_left_corner", cj: "front_right_corner", px: {}, sigT: 1, seed: 1 };
+for (const k in CAMS) S.px[k] = CAMS[k].rmse;
+
+const toCam = (Tb, p) => mvT(Tb.R, sub(p, Tb.t));                 // base -> camera optical
+function project(c, P) {                                         // equidistant f·θ approximation
+  const rho = Math.hypot(P[0], P[1]), th = Math.atan2(rho, P[2]);
+  if (rho < 1e-12) return { u: c.cx, v: c.cy, th };
+  return { u: c.cx + c.fx * th * P[0] / rho, v: c.cy + c.fy * th * P[1] / rho, th };
+}
+const offAxis = (c, p) => Math.acos(Math.max(-1, Math.min(1, dot(c.ax, nrm(sub(p, c.T.t))))));
+// checkerboard: 8 x 6 inner corners, 0.12 m squares
+const NX = 8, NY = 6, SQ = 0.12;
+function boardAt(c, n) { const u = nrm(cross([0, 0, 1], n)), v = cross(n, u); return { c, n, u, v, at: (a, b) => add(c, add(scl(u, a), scl(v, b))) }; }
+function boardCorners(B) { const out = []; for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) out.push(B.at((i - (NX - 1) / 2) * SQ, (j - (NY - 1) / 2) * SQ)); return out; }
+const OUTER = [[-0.54, -0.42], [0.54, -0.42], [0.54, 0.42], [-0.54, 0.42]];
+function findBoard(A, Bc) {
+  const mid = scl(add(A.T.t, Bc.T.t), 0.5); let best = null;
+  for (const d of [2.5, 3.5, 4.5, 6, 8, 10]) for (let k = 0; k < 72; k++) for (const hz of [1.0, 1.6, 2.2]) {
+    const phi = k * 5 * D2R, c = [mid[0] + d * Math.cos(phi), mid[1] + d * Math.sin(phi), hz];
+    if (c[0] > BODY.mn[0] - 0.8 && c[0] < BODY.mx[0] + 0.8 && Math.abs(c[1]) < BODY.mx[1] + 0.8) continue;
+    const n = nrm(sub(mid, c)), B = boardAt(c, n), outer = OUTER.map(([a, b]) => B.at(a, b));
+    let score = 0, ok = true;
+    for (const cam of [A, Bc]) {
+      const to = sub(cam.T.t, c); if (dot(n, nrm(to)) < 0.35 || segHitsBox(cam.T.t, c, BODY.mn, BODY.mx)) { ok = false; break; }
+      for (const p of outer) { const th = offAxis(cam, p); if (th > HALF - 2 * D2R) { ok = false; break; } }
+      if (!ok) break; score = Math.max(score, offAxis(cam, c));
+    }
+    const cost = score * R2D + 2 * d;   // prefer a centred AND reasonably close board
+    if (ok && (!best || cost < best.cost - 1e-9)) best = { ...B, score, d, cost };
+  }
+  return best;
+}
+const PAIRS = []; { const ks = Object.keys(CAMS); for (let a = 0; a < ks.length; a++) for (let b = a + 1; b < ks.length; b++) { const A = CAMS[ks[a]], B = CAMS[ks[b]]; PAIRS.push({ a: ks[a], b: ks[b], ang: Math.acos(Math.max(-1, Math.min(1, dot(A.ax, B.ax)))) * R2D, board: findBoard(A, B) }); } }
+const pairOf = (a, b) => PAIRS.find(p => (p.a === a && p.b === b) || (p.a === b && p.b === a));
+const expected = (a, b) => {
+  const A = CAMS[a], B = CAMS[b], th = Math.hypot(S.px[a] / A.fx, S.px[b] / B.fx), e10 = Math.hypot(1000 * Math.tan(th), Math.SQRT2 * S.sigT);
+  return { th, pxRot: B.fx * th, e10, px10: B.fx * e10 / 1000 };
+};
+function perturb(c, px, g) { const dR = rotAxis(randUnit(g), px / c.fx), dt = scl(randUnit(g), S.sigT / 100); return { R: mm(c.T.R, dR), t: add(c.T.t, mv(c.T.R, dt)) }; }
+function runCC() {
+  const A = CAMS[S.ci], B = CAMS[S.cj], g = gaussOf(mulberry(S.seed * 7907 + 3));
+  const Tij = tmul(tinv(A.T), B.T);                                // T_ci_cj  (p_ci = T_ci_cj p_cj)
+  const Ae = perturb(A, S.px[S.ci], g), Be = perturb(B, S.px[S.cj], g);
+  const Tji = tinv(Tij), Tji_e = tmul(tinv(Be), Ae);               // T_cj_ci true / estimated via chain
+  const rotErr = rotAngle(mm(tr3(Tji.R), Tji_e.R));
+  const P10 = [0, 0, 10], X = tapp(Tij, P10), P10e = tapp(Tji_e, X); // point 10 m in front of camera j
+  const off10 = len(sub(P10e, P10)) * 100, pp = project(B, P10), pe = project(B, P10e), px10 = Math.hypot(pp.u - pe.u, pp.v - pe.v);
+  const pr = pairOf(S.ci, S.cj); let board = null;
+  if (pr.board) {
+    const Xs = boardCorners(pr.board), det = [], chain = [];
+    for (const Xw of Xs) { const q = project(B, toCam(B.T, Xw)); det.push([q.u + 0.4 * g(), q.v + 0.4 * g()]); const xi = toCam(A.T, Xw), qc = project(B, tapp(Tji_e, xi)); chain.push([qc.u, qc.v]); }
+    board = { B: pr.board, det, chain, mean: mean(det.map((d, k) => Math.hypot(d[0] - chain[k][0], d[1] - chain[k][1]))) };
+  }
+  return { A, B, Tij, Tji_e, rotErr, off10, px10, pr, board, exp: expected(S.ci, S.cj) };
+}
+//</core>
+</script>
+<script>
+(function () {
+const $ = id => document.getElementById(id);
+const keys = Object.keys(CAMS); let R = null;
+for (const id of ["ci", "cj"]) { $(id).innerHTML = keys.map(k => `<option value="${k}">${k} (${SHORT[k]})</option>`).join(""); $(id).value = S[id]; $(id).onchange = e => { S[id] = e.target.value; if (S.ci === S.cj) { const o = id === "ci" ? "cj" : "ci"; S[o] = keys.find(k => k !== S[id]); $(o).value = S[o]; } run(); }; }
+$("sliders").innerHTML = keys.map(k => `<label class="sz">${SHORT[k]} ${k.replace(/_/g, " ").replace("corner", "")}<input type="range" id="px_${k}" min="0" max="15" step="0.1" value="${S.px[k]}"><output id="px_${k}-o"></output></label>`).join("");
+const pxIn = {}; for (const k of keys) pxIn[k] = bindSlider("px_" + k, v => v.toFixed(2) + " px", v => { S.px[k] = v; run(); });
+bindSlider("sigT", v => v.toFixed(1) + " cm", v => { S.sigT = v; run(); });
+$("resample").onclick = () => { S.seed++; run(); };
+$("reset").onclick = () => { for (const k of keys) { S.px[k] = CAMS[k].rmse; pxIn[k].value = S.px[k]; pxIn[k].dispatchEvent(new Event("input")); } };
+
+function run() { R = runCC(); draw(); }
+function drawTop() {
+  const { g, w, h } = fitCanvas($("top")), m = viewMap(w, h, -10, 16, -8, 8, 6), X = p => m.X(p[0]), Y = p => m.Y(p[1]);
+  g.strokeStyle = "#17222e"; g.lineWidth = 1; for (let x = -10; x <= 16; x += 2) { g.beginPath(); g.moveTo(m.X(x), m.Y(-8)); g.lineTo(m.X(x), m.Y(8)); g.stroke(); }
+  for (let y = -8; y <= 8; y += 2) { g.beginPath(); g.moveTo(m.X(-10), m.Y(y)); g.lineTo(m.X(16), m.Y(y)); g.stroke(); }
+  const fan = (c, fill, stroke) => { const o = c.T.t; g.beginPath(); g.moveTo(X(o), Y(o)); g.arc(X(o), Y(o), 6 * m.s, -(c.yaw + HALF), -(c.yaw - HALF), false); g.closePath(); g.fillStyle = fill; g.fill(); g.strokeStyle = stroke; g.lineWidth = 1.2; g.stroke(); };
+  for (const k of keys) if (k !== S.ci && k !== S.cj) fan(CAMS[k], "rgba(138,155,176,.07)", "rgba(138,155,176,.35)");
+  fan(R.A, "rgba(30,155,215,.22)", "#1e9bd7"); fan(R.B, "rgba(232,184,74,.2)", "#e8b84a");
+  g.fillStyle = "rgba(58,75,96,.7)"; g.fillRect(m.X(BODY.mn[0]), m.Y(BODY.mx[1]), (BODY.mx[0] - BODY.mn[0]) * m.s, (BODY.mx[1] - BODY.mn[1]) * m.s);
+  for (const p of LID_POS) { g.fillStyle = "#8a9bb0"; g.fillRect(X(p) - 2.5, Y(p) - 2.5, 5, 5); }
+  g.font = "600 11px " + FONT;
+  for (const k of keys) { const c = CAMS[k], o = c.T.t, col = k === S.ci ? "#1e9bd7" : k === S.cj ? "#e8b84a" : "#c9d6e6"; arrow(g, X(o), Y(o), X(o) + Math.cos(c.yaw) * 22, Y(o) - Math.sin(c.yaw) * 22, col, 2, 6); g.fillStyle = col; g.fillText(SHORT[k], X(o) + Math.cos(c.yaw) * 26 - 7, Y(o) - Math.sin(c.yaw) * 26 + (c.ax[1] < -0.3 ? 10 : -2)); }
+  if (R.pr.board) { const B = R.pr.board, a = B.at(-0.54, 0), b = B.at(0.54, 0); g.strokeStyle = "#fff"; g.lineWidth = 4; g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke(); g.fillStyle = "#fff"; g.fillText("공통 보드", X(B.c) + 6, Y(B.c) - 6); }
+  g.font = "11px " + FONT; g.fillStyle = "#8a9bb0"; g.fillText("■ LiDAR 5대 (병합 점군 = base_link) · 회색 상자 = 차체 · 격자 2 m · x 전방 →", 8, h - 8);
+}
+function drawImg() {
+  const { g, w, h } = fitCanvas($("img")), B = R.B, u0 = -110, u1 = 2030, v0 = -60, v1 = 1600, s = Math.min(w / (u1 - u0), h / (v1 - v0));
+  const U = u => (u - u0) * s, V = v => (v - v0) * s;
+  g.fillStyle = "#06090d"; g.fillRect(0, 0, w, h);
+  g.save(); g.beginPath(); g.arc(U(B.cx), V(B.cy), B.fx * HALF * s, 0, 7); g.clip();
+  g.fillStyle = "#101820"; g.fillRect(0, 0, w, h);
+  // ground grid + body box as context
+  const poly = (pts, col, lw) => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); let pen = false; for (const p of pts) { const P = toCam(B.T, p), q = project(B, P); if (q.th > 80 * D2R) { pen = false; continue; } pen ? g.lineTo(U(q.u), V(q.v)) : g.moveTo(U(q.u), V(q.v)); pen = true; } g.stroke(); };
+  const lineW = (a, b, n) => { const o = []; for (let i = 0; i <= n; i++) o.push(add(a, scl(sub(b, a), i / n))); return o; };
+  for (let x = -16; x <= 24; x += 2) poly(lineW([x, -14, 0], [x, 14, 0], 112), "rgba(120,140,165,.28)", 1);
+  for (let y = -14; y <= 14; y += 2) poly(lineW([-16, y, 0], [24, y, 0], 160), "rgba(120,140,165,.28)", 1);
+  const bm = BODY.mn, bx = BODY.mx, vtx = [[bm[0], bm[1], bm[2]], [bx[0], bm[1], bm[2]], [bx[0], bx[1], bm[2]], [bm[0], bx[1], bm[2]], [bm[0], bm[1], bx[2]], [bx[0], bm[1], bx[2]], [bx[0], bx[1], bx[2]], [bm[0], bx[1], bx[2]]];
+  for (const [a, b] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]) poly(lineW(vtx[a], vtx[b], 40), "rgba(160,175,195,.55)", 1.5);
+  // board
+  const bd = R.board;
+  if (bd) {
+    const Bq = bd.B, pj = (a, b) => { const q = project(B, toCam(B.T, Bq.at(a, b))); return [U(q.u), V(q.v)]; };
+    g.fillStyle = "#e9eef4"; g.beginPath(); OUTER.forEach(([a, b], i) => { const p = pj(a, b); i ? g.lineTo(...p) : g.moveTo(...p); }); g.closePath(); g.fill();
+    g.fillStyle = "#1a2330";
+    for (let j = -1; j < NY; j++) for (let i = -1; i < NX; i++) { if ((i + j) & 1) continue; const a0 = (i - (NX - 1) / 2) * SQ, b0 = (j - (NY - 1) / 2) * SQ; const q = [pj(a0, b0), pj(a0 + SQ, b0), pj(a0 + SQ, b0 + SQ), pj(a0, b0 + SQ)]; g.beginPath(); q.forEach((p, k) => k ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); g.fill(); }
+  }
+  g.restore();
+  g.strokeStyle = "rgba(138,155,176,.7)"; g.setLineDash([5, 4]); g.lineWidth = 1; g.beginPath(); g.arc(U(B.cx), V(B.cy), B.fx * HALF * s, 0, 7); g.stroke(); g.setLineDash([]);
+  g.strokeStyle = "#e6edf5"; g.lineWidth = 1.2; g.strokeRect(U(0), V(0), W * s, H * s);
+  g.font = "11px " + FONT; g.fillStyle = "#8a9bb0"; g.fillText(`${S.cj} · 1920×1536 (흰 사각형) · 점선 원 = 120° 가정`, 8, h - 8);
+  if (!bd) {
+    g.fillStyle = "rgba(11,17,24,.85)"; g.fillRect(12, 12, w - 24, 52); g.fillStyle = "#e8b84a"; g.font = "600 13px " + FONT;
+    g.fillText("공통 보드를 둘 수 없음 — 두 카메라 시야가 겹치지 않음", 22, 34); g.font = "12px " + FONT; g.fillStyle = "#c9d6e6"; g.fillText("연쇄 결과(T)는 나오지만 이 쌍은 화면으로 직접 검증할 수 없습니다", 22, 54);
+    return;
+  }
+  for (const d of bd.det) { g.strokeStyle = "#7fe0c4"; g.lineWidth = 1.2; g.beginPath(); g.arc(U(d[0]), V(d[1]), 2.4, 0, 7); g.stroke(); }
+  // zoom inset
+  let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9; for (const p of [...bd.det, ...bd.chain]) { a0 = Math.min(a0, p[0]); a1 = Math.max(a1, p[0]); b0 = Math.min(b0, p[1]); b1 = Math.max(b1, p[1]); }
+  const pad = 0.12 * Math.max(a1 - a0, b1 - b0); a0 -= pad; a1 += pad; b0 -= pad; b1 += pad;
+  const iw = w * 0.46, ih = h * 0.42, ix = w - iw - 8, iy = 8, zs = Math.min(iw / (a1 - a0), ih / (b1 - b0));
+  const ZU = u => ix + (iw - (a1 - a0) * zs) / 2 + (u - a0) * zs, ZV = v => iy + (ih - (b1 - b0) * zs) / 2 + (v - b0) * zs;
+  g.strokeStyle = "rgba(232,184,74,.6)"; g.lineWidth = 1; g.strokeRect(U(a0), V(b0), (a1 - a0) * s, (b1 - b0) * s);
+  g.fillStyle = "rgba(8,12,17,.94)"; g.fillRect(ix, iy, iw, ih); g.strokeStyle = "#e8b84a"; g.strokeRect(ix, iy, iw, ih);
+  g.save(); g.beginPath(); g.rect(ix, iy, iw, ih); g.clip();
+  bd.det.forEach((d, k) => { const c = bd.chain[k]; g.strokeStyle = "rgba(229,96,79,.8)"; g.lineWidth = 1; g.beginPath(); g.moveTo(ZU(d[0]), ZV(d[1])); g.lineTo(ZU(c[0]), ZV(c[1])); g.stroke(); });
+  for (const d of bd.det) { g.strokeStyle = "#7fe0c4"; g.lineWidth = 1.5; g.beginPath(); g.arc(ZU(d[0]), ZV(d[1]), 3.2, 0, 7); g.stroke(); }
+  for (const c of bd.chain) { const x = ZU(c[0]), y = ZV(c[1]); g.strokeStyle = "#e8b84a"; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x - 4, y); g.lineTo(x + 4, y); g.moveTo(x, y - 4); g.lineTo(x, y + 4); g.stroke(); }
+  g.restore();
+  const bar = 10 * zs; g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(ix + 10, iy + ih - 10); g.lineTo(ix + 10 + bar, iy + ih - 10); g.stroke();
+  g.font = "11px " + FONT; g.fillStyle = "#e6edf5"; g.fillText("10 px", ix + 14 + bar, iy + ih - 6); g.fillText(`보드 확대 · 평균 차 ${bd.mean.toFixed(1)} px`, ix + 8, iy + 15);
+}
+function tile(id, v, s, cls) { const el = $(id); el.querySelector(".v").innerHTML = v; el.querySelector(".s").textContent = s; el.classList.remove("over", "bad", "good"); if (cls) el.classList.add(cls); }
+function draw() {
+  drawTop(); drawImg();
+  const r = R, e = r.exp, T = r.Tij, ang = rotAngle(T.R) * R2D;
+  tile("t-T", `${len(T.t).toFixed(3)}<small> m · ${ang.toFixed(1)}°</small>`, `두 카메라 사이 거리 · 상대 회전각`);
+  tile("t-th", `${(e.th * R2D).toFixed(3)}<small>° · ${e.pxRot.toFixed(1)} px</small>`, `√(${S.px[S.ci].toFixed(2)}² + ${S.px[S.cj].toFixed(2)}²) px ÷ fx → 카메라 j 화면`, e.pxRot > 8 ? "over" : null);
+  tile("t-cm", `${e.e10.toFixed(1)}<small> cm · ${e.px10.toFixed(1)} px</small>`, `회전 10 m·tanθ ⊕ 이동 √2·σt · 이번 샘플 ${r.off10.toFixed(1)} cm`, e.e10 > 10 ? "over" : null);
+  if (r.board) tile("t-chk", `${r.board.mean.toFixed(1)}<small> px</small>`, `48 코너 평균 · 보드 거리 ${len(sub(r.board.B.c, r.B.T.t)).toFixed(1)} m (카메라 j)`, r.board.mean > 8 ? "over" : "good");
+  else tile("t-chk", `검증 불가`, `시야 겹침 없음 → 공통 보드 없음`, "bad");
+  const pr = r.pr, margin = HFOV - pr.ang, b = $("banner");
+  if (pr.board) { b.className = "banner ok"; b.innerHTML = `${SHORT[S.ci]}–${SHORT[S.cj]}: 시야 겹침 있음 — 공통 보드로 연쇄 결과를 직접 확인 가능 <small>광축 사이 ${pr.ang.toFixed(1)}° (120° 가정 대비 여유 ${margin.toFixed(1)}°)</small>`; }
+  else { b.className = "banner watch"; b.innerHTML = `${SHORT[S.ci]}–${SHORT[S.cj]}: 시야 겹침 ${margin > 0 ? "거의 없음" : "없음"} — 연쇄로 결과는 나오지만 공통 보드로 검증 불가 <small>광축 사이 ${pr.ang.toFixed(1)}° · 120° 가정 대비 ${margin >= 0 ? "여유 " + margin.toFixed(1) : "부족 " + (-margin).toFixed(1)}°</small>`; }
+  $("formula").innerHTML = `T(${SHORT[S.ci]}→${SHORT[S.cj]}) = T(${SHORT[S.ci]}→base) · T(base→${SHORT[S.cj]}) = inv(T_base_${SHORT[S.ci]}) · T_base_${SHORT[S.cj]}<br><small>p_${SHORT[S.ci]} = T · p_${SHORT[S.cj]} · 회전 3×3 | 이동 (m), optical 좌표 (z 광축, x 오른쪽, y 아래)</small>`;
+  $("mat").innerHTML = [0, 1, 2].map(i => `<tr><td>[</td>${[0, 1, 2].map(j => `<td>${T.R[i * 3 + j].toFixed(4)}</td>`).join("")}<td style="color:var(--sky)">${T.t[i].toFixed(3)}</td><td>]</td></tr>`).join("");
+  $("errnote").innerHTML = `이번 샘플: 연쇄 회전 오차 ${(r.rotErr * R2D).toFixed(3)}° (예상 RMS ${(e.th * R2D).toFixed(3)}°) · 카메라 j 앞 10 m 점 어긋남 ${r.off10.toFixed(1)} cm = ${r.px10.toFixed(1)} px. 무작위 방향이라 샘플마다 다릅니다(「새 오차 샘플」).`;
+  // pair table
+  let s = `<tr><th>쌍</th><th>광축 사이</th><th>시야 겹침</th><th>공통 보드</th><th>연쇄 θ</th><th>j 화면 px</th><th>10 m cm</th></tr>`;
+  for (const p of PAIRS) { const ex = expected(p.a, p.b), cur = (p.a === S.ci && p.b === S.cj) || (p.a === S.cj && p.b === S.ci), ov = HFOV - p.ang;
+    s += `<tr class="${cur ? "cur" : ""}" data-a="${p.a}" data-b="${p.b}" style="cursor:pointer"><td>${SHORT[p.a]}–${SHORT[p.b]}</td><td>${p.ang.toFixed(1)}°</td><td style="color:${ov > 5 ? "var(--ok)" : ov > 0 ? "var(--warn)" : "var(--bad)"}">${ov > 5 ? "있음 " + ov.toFixed(0) + "°" : ov > 0 ? "경계 " + ov.toFixed(1) + "°" : "없음"}</td><td style="color:${p.board ? "var(--ok)" : "var(--warn)"}">${p.board ? "가능" : "불가"}</td><td>${(ex.th * R2D).toFixed(3)}°</td><td>${ex.pxRot.toFixed(1)}</td><td>${ex.e10.toFixed(1)}</td></tr>`; }
+  $("pairs").innerHTML = s;
+  document.querySelectorAll("#pairs tr[data-a]").forEach(tr => tr.onclick = () => { S.ci = tr.dataset.a; S.cj = tr.dataset.b; $("ci").value = S.ci; $("cj").value = S.cj; run(); });
+}
+let rt = null; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => R && draw(), 60); }).observe(document.body);
+run();
+})();
+</script>
+</body>
+</html>
