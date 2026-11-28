@@ -98,7 +98,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--sky); outli
       <section class="card chartc"><h2>회차별 종합 점수 <span>각 지표 ÷ 임계값 중 최댓값 · 1.0 = 임계선 · 빨간 배경 = 경보</span></h2><canvas id="chart" aria-label="회차별 점수 그래프"></canvas></section>
     </div>
     <aside>
-      <p class="how"><b>어떻게 보나요</b> — 매 회차(주행 1회)마다 세 지표를 기준 기록과 비교합니다. 엣지 정렬은 회전 전반을, 두 LiDAR 겹침은 요·롤을, 지면 피치는 처짐을 잘 잡습니다. 한 번 튀는 값은 무시하고 <b>N회 연속</b> 임계를 넘을 때만 “재캘리브레이션 필요”를 띄웁니다.</p>
+      <p class="how"><b>사용법</b> — 매 회차(주행 1회)마다 세 지표를 기준 기록과 비교합니다. 엣지 정렬은 회전 전반을, 두 LiDAR 겹침은 요·롤을, 지면 피치는 처짐을 잘 잡습니다. 한 번 튀는 값은 무시하고 <b>N회 연속</b> 임계를 넘을 때만 “재캘리브레이션 필요”를 띄웁니다.</p>
       <div class="lbl">시간 (회차)</div>
       <div class="tl"><button class="b pri" id="play" aria-label="재생">▶ 재생</button><input type="range" id="run" min="0" max="119" step="1" value="105" aria-label="회차"><output id="run-o"></output></div>
       <div class="lbl">이벤트 넣기 (현재 회차에)</div>
